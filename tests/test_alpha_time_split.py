@@ -9,8 +9,9 @@ import pytest
 
 from vnpy.alpha.alpha_formula import Alpha
 from vnpy.alpha.alpha_engine import AlphaEngine
-from vnpy.alpha.expression import FieldNode, OperatorNode, WindowNode
-from vnpy.alpha.mining.ga import EvolutionConfig, FitnessEvaluator
+from vnpy.alpha.expression.expression_node import FieldNode, OperatorNode, WindowNode
+from vnpy.alpha.mining.ga.ga_config import EvolutionConfig
+from vnpy.alpha.mining.ga.ga_fitness import FitnessEvaluator
 from vnpy.alpha.mining.mining_evolution import run as run_evolution
 from vnpy.alpha.modeling.modeling_evaluation_config import (
     FactorEvaluationConfig,

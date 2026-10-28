@@ -1,0 +1,297 @@
+"""Check warm-start GP invariants, finite failure and training isolation."""
+
+from dataclasses import replace
+import json
+from random import Random
+
+import pytest
+
+from vnpy.alpha.alpha_formula import Alpha
+from vnpy.alpha.expression.expression_node import ConstantNode, FieldNode, WindowNode
+from vnpy.alpha.mining.ga.ga_config import EvolutionConfig
+from vnpy.alpha.mining.ga.ga_crossover import RestrictedCrossover
+from vnpy.alpha.mining.ga.ga_mutator import PointMutator
+from vnpy.alpha.mining.ga.ga_population import Fitness
+from vnpy.alpha.mining.ga.ga_structure import structure_signature
+from vnpy.alpha.mining.ga.ga_tree import _nodes, _replace
+from vnpy.alpha.mining.ga.ga_warm_start import WarmStartEvolutionEngine
+from vnpy.alpha.mining.mining_config import SearchSpace
+from vnpy.alpha.mining.mining_generator import ExpressionGenerator
+from vnpy.alpha.mining.mining_schema import tree_fingerprint
+
+
+def parse(formula):
+    return Alpha("seed", formula).parse()
+
+
+class TrainingScorer:
+    """Deterministic scoring double; reject any accidental holdout request."""
+
+    def __init__(self):
+        self.calls = []
+        self.offset = 0
+
+    def score(self, tree, *, holdout=False):
+        assert not holdout
+        self.calls.append(tree_fingerprint(tree))
+        value = int(tree_fingerprint(tree)[:8], 16) / 2**32 + self.offset
+        return Fitness(value, 0.1, 10, 1, direction=1)
+
+
+def options(**kwargs):
+    return EvolutionConfig(**{
+        "strategy": "warm_start", "population_size": 4, "elite_size": 1,
+        "generations": 3, "attempts_per_generation": 100, "min_days": 2, "tournament_size": 2,
+        **kwargs,
+    })
+
+
+def test_signature_preserves_order_and_roles_instead_of_depth_or_size():
+    trees = [parse(formula) for formula in (
+        "Mean(volume, 1)", "Std(volume, 3)", "Mean(high, 5)",
+    )]
+    assert len({structure_signature(tree) for tree in trees}) == 1
+    assert len({tree_fingerprint(tree) for tree in trees}) == 3
+    assert structure_signature(trees[0]) != structure_signature(parse("Abs(Mean(volume, 1))"))
+    left = parse("Mean(close, 1) + volume")
+    right = parse("close + Mean(volume, 1)")
+    assert left.depth == right.depth
+    assert len(list(left.walk())) == len(list(right.walk()))
+    assert structure_signature(left) != structure_signature(right)
+    assert structure_signature(parse("close + 1")) != structure_signature(parse("close + volume"))
+    # Identical arity alone cannot authorize a different argument contract.
+    assert structure_signature(parse("close + volume")) != structure_signature(parse("Pow(close, volume)"))
+
+
+@pytest.mark.parametrize(("tree", "alternatives"), [
+    (FieldNode("close"), {FieldNode("volume")}),
+    (WindowNode(1), {WindowNode(3)}),
+    (ConstantNode(0), {ConstantNode(1)}),
+])
+def test_leaf_point_mutation_changes_only_its_configured_value(tree, alternatives):
+    space = SearchSpace(fields=("close", "volume"), windows=(1, 3), constants=(0, 1))
+    assert PointMutator(space, Random(5)).mutate(tree) in alternatives
+
+
+def test_point_mutation_always_preserves_parent_template_and_compiles():
+    space = SearchSpace(fields=("close", "open", "volume"), windows=(1, 3),
+                        operators=("add", "sub", "div", "pow", "Mean", "Std"))
+    tree = parse("close / Mean(volume, 3) - 1")
+    parent = tree_fingerprint(tree)
+    template = structure_signature(tree)
+    mutator = PointMutator(space, Random(22))
+    validator = ExpressionGenerator(space)
+    changes = set()
+    for _ in range(100):
+        child = mutator.mutate(tree)
+        assert child is not None and child != tree
+        assert structure_signature(child) == template
+        validator.validate_tree(child)
+        changes.add(child.to_formula())
+    assert len(changes) > 8
+    assert tree_fingerprint(tree) == parent
+    assert PointMutator(SearchSpace(fields=("close",)), Random(0)).mutate(FieldNode("close")) is None
+
+
+def test_restricted_crossover_uses_same_path_and_never_changes_parents():
+    left = parse("Mean(close, 1) + volume")
+    right = parse("Std(open, 3) * close")
+    old = (tree_fingerprint(left), tree_fingerprint(right))
+    right_sites = dict(_nodes(right))
+    legal_children = {
+        _replace(left, path, right_sites[path]) for path, _ in _nodes(left) if path
+    } - {left, right}
+    crossover = RestrictedCrossover(Random(32))
+    for _ in range(30):
+        child = crossover.cross(left, right)
+        assert child in legal_children
+        assert structure_signature(child) == structure_signature(left)
+        ExpressionGenerator(SearchSpace(windows=(1, 3))).validate_tree(child)
+    assert (tree_fingerprint(left), tree_fingerprint(right)) == old
+    assert crossover.cross(left, left) is None
+    assert crossover.cross(left, parse("close + Mean(volume, 1)")) is None
+    assert crossover.cross(FieldNode("close"), FieldNode("volume")) is None
+
+
+def test_each_seed_runs_independently_and_first_expansion_only_uses_points(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("warm-start must never grow arbitrary trees or subtrees")
+
+    monkeypatch.setattr(ExpressionGenerator, "grow_tree", forbidden)
+    monkeypatch.setattr(ExpressionGenerator, "grow_subtree", forbidden)
+    space = SearchSpace(fields=("close", "open", "volume", "high"), windows=(1, 3))
+    seeds = [{"name": "mean", "formula": "Mean(close, 1)"},
+             {"name": "sum", "formula": "close + volume"}]
+    scorer = TrainingScorer()
+    engine = WarmStartEvolutionEngine(space, options(), scorer, seed_alphas=seeds)
+    events = []
+    history = engine.run(lambda event, created, summary: events.append((event, created, summary)))
+    assert len(engine.seed_runs) == 2
+    assert all(row["status"] == "admitted" for row in engine.seed_admission)
+    assert len(history) == len({item.candidate.fingerprint for item in history})
+    assert len(scorer.calls) == len(set(scorer.calls)) == len(history)
+    assert sum(row["evaluations"] for row in engine.seed_runs) == len(scorer.calls)
+    assert [event for event, _, _ in events] == list(range(1, len(events) + 1))
+    assert engine.seed_runs[0]["random_seed"] != engine.seed_runs[1]["random_seed"]
+    for seed_index, run in enumerate(engine.seed_runs):
+        assert run["stop_reason"] == "completed_generations"
+        scores = [summary["best_training_score"] for summary in run["history"]]
+        assert scores == sorted(scores)
+        template = structure_signature(parse(seeds[seed_index]["formula"]))
+        for _, created, summary in events:
+            if summary["seed_index"] != seed_index:
+                continue
+            if summary["generation"] == 1:
+                assert summary["operations"] == {"point_mutation": summary["attempts"]}
+                assert {item.origin for item in created} == {"point_mutation"}
+            assert all(structure_signature(item.candidate.tree) == template for item in created)
+        assert all(structure_signature(item.candidate.tree) == template
+                   for item in engine.populations[seed_index].members)
+    repeated = WarmStartEvolutionEngine(space, options(), TrainingScorer(), seed_alphas=seeds)
+    assert repeated.run() == history
+    assert repeated.seed_runs == engine.seed_runs
+
+
+def test_small_space_stops_with_best_available_population():
+    engine = WarmStartEvolutionEngine(
+        SearchSpace(fields=("close", "volume")),
+        options(population_size=4, generations=5, attempts_per_generation=7),
+        TrainingScorer(), seed_alphas=[{"name": "price", "formula": "close"}],
+    )
+    history = engine.run()
+    run = engine.seed_runs[0]
+    assert len(history) == 2
+    assert run["stop_reason"] == "attempt_limit_reached"
+    assert run["generations"] == 1 and run["population_size"] == 2
+    assert run["history"][0]["attempts"] == 7
+    assert run["history"][0]["duplicates"] == 6
+    assert run["best"]["score"] == max(item.fitness.score for item in history)
+
+
+@pytest.mark.parametrize(("crossover_probability", "operation"), [
+    (0, "reproduction"), (1, "crossover"),
+])
+def test_later_generations_follow_operation_probabilities(crossover_probability, operation):
+    engine = WarmStartEvolutionEngine(
+        SearchSpace(fields=("close", "open", "volume", "high"), windows=(1, 3)),
+        options(generations=2, point_mutation_probability=0,
+                crossover_probability=crossover_probability),
+        TrainingScorer(), seed_alphas=[{"name": "seed", "formula": "Mean(close, 1)"}],
+    )
+    engine.run()
+    first, second = engine.seed_runs[0]["history"]
+    assert first["operations"] == {"point_mutation": first["attempts"]}
+    assert second["operations"] == {operation: second["attempts"]}
+    assert second["best_training_score"] >= first["best_training_score"]
+
+
+def test_historical_individual_can_reenter_with_cache_and_cache_resets_between_runs(monkeypatch):
+    scorer = TrainingScorer()
+    engine = WarmStartEvolutionEngine(
+        SearchSpace(fields=("close", "open", "volume")), options(population_size=2),
+        scorer, seed_alphas=[{"name": "seed", "formula": "close"}],
+    )
+    # Force close to remain the elite, while open disappears and re-enters.
+    original_score = scorer.score
+
+    def score(tree):
+        result = original_score(tree)
+        return replace(result, score={"close": 3, "open": 2, "volume": 1}[tree.name] + scorer.offset)
+
+    monkeypatch.setattr(scorer, "score", score)
+
+    def run_script():
+        children = iter(("open", "volume", "open"))
+        monkeypatch.setattr(engine, "_propose", lambda *args: (
+            FieldNode(next(children)), "point_mutation", (tree_fingerprint(FieldNode("close")),),
+        ))
+        return engine.run()
+
+    first = run_script()
+    assert len(first) == 3 and len(scorer.calls) == 3
+    assert {item.candidate.tree.name for item in engine.populations[0].members} == {"close", "open"}
+    assert engine.seed_runs[0]["history"][-1]["cache_hits"] == 1
+    assert engine.seed_runs[0]["stop_reason"] == "completed_generations"
+    scorer.offset = 10
+    second = run_script()
+    assert len(scorer.calls) == 6
+    assert second[0].fitness.score == first[0].fitness.score + 10
+
+
+@pytest.mark.parametrize("replacement", [
+    {"score": float("nan")}, {"score": float("inf")}, {"coverage": 0},
+    {"rank_ic": float("nan")}, {"ic_days": 0}, {"stability": float("inf")},
+    {"outcome": "insufficient_samples"}, {"error": "invalid samples"},
+])
+def test_invalid_seed_fitness_is_reported_without_random_fallback(replacement):
+    scorer = TrainingScorer()
+    scorer.score = lambda tree: replace(Fitness(0.5, 0.1, 10, 1), **replacement)
+    engine = WarmStartEvolutionEngine(SearchSpace(), options(), scorer,
+                                     seed_alphas=[{"name": "price", "formula": "close"}])
+    with pytest.raises(ValueError, match="no valid training seeds"):
+        engine.run()
+    assert engine.seed_admission[0]["status"] == "rejected"
+    assert engine.seed_admission[0]["reason"]
+    assert not engine.seed_runs
+    json.dumps(engine.seed_admission, allow_nan=False)
+
+
+def test_invalid_offspring_fitness_is_cached_and_cannot_replace_valid_elite(monkeypatch):
+    scorer = TrainingScorer()
+    original = scorer.score
+
+    def score(tree):
+        fitness = original(tree)
+        return replace(fitness, score=float("nan")) if tree.name == "volume" else fitness
+
+    monkeypatch.setattr(scorer, "score", score)
+    engine = WarmStartEvolutionEngine(SearchSpace(fields=("close", "volume")),
+                                     options(population_size=2, attempts_per_generation=5), scorer,
+                                     seed_alphas=[{"name": "price", "formula": "close"}])
+    history = engine.run()
+    assert len(history) == 1
+    assert len(scorer.calls) == 2
+    assert engine.seed_runs[0]["history"][0]["invalid"] == 5
+    assert engine.seed_runs[0]["history"][0]["cache_hits"] == 4
+    assert engine.seed_runs[0]["stop_reason"] == "attempt_limit_reached"
+
+
+def test_empty_invalid_and_out_of_budget_seeds_have_explicit_reasons():
+    engine = WarmStartEvolutionEngine(SearchSpace(), options(), TrainingScorer())
+    with pytest.raises(ValueError, match="at least one"):
+        engine.run()
+    engine = WarmStartEvolutionEngine(
+        SearchSpace(max_depth=2), options(), TrainingScorer(), seed_alphas=[
+            {"name": "unknown", "formula": "future_return"},
+            {"name": "deep", "formula": "Mean(Mean(close, 5), 5)"},
+            {"name": "constant", "formula": "1"},
+        ],
+    )
+    with pytest.raises(ValueError, match="no valid training seeds"):
+        engine.run()
+    assert "future" in engine.seed_admission[0]["reason"]
+    assert "max_depth" in engine.seed_admission[1]["reason"]
+    assert "field" in engine.seed_admission[2]["reason"]
+
+
+def test_unexpected_scorer_error_propagates(monkeypatch):
+    def fail(tree):
+        raise RuntimeError("scorer bug")
+
+    scorer = TrainingScorer()
+    monkeypatch.setattr(scorer, "score", fail)
+    engine = WarmStartEvolutionEngine(SearchSpace(), options(), scorer,
+                                     seed_alphas=[{"name": "price", "formula": "close"}])
+    with pytest.raises(RuntimeError, match="scorer bug"):
+        engine.run()
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"strategy": "unknown"}, {"point_mutation_probability": -0.1},
+    {"crossover_probability": float("nan")}, {"crossover_probability": float("inf")},
+    {"point_mutation_probability": True},
+    {"point_mutation_probability": 0.7, "crossover_probability": 0.4},
+])
+def test_invalid_operation_probabilities_fail(kwargs):
+    with pytest.raises(ValueError):
+        options(**kwargs)

@@ -21,7 +21,7 @@ from .dataset_utility import (
 
 
 class AlphaDataset:
-    """Alpha dataset template class"""
+    """因子数据集：负责计算因子和标签、预处理数据、按时间取数及分析表现。"""
 
     def __init__(
         self,
@@ -31,27 +31,48 @@ class AlphaDataset:
         test_period: tuple[str, str],
         process_type: str = "append"
     ) -> None:
-        """Constructor"""
+        """
+        初始化数据集。
+
+        参数：
+            df:原始行情,通常包含 datetime、vt_symbol、OHLCV 等列。
+            train_period:训练集起止时间。
+            valid_period:验证集起止时间。
+            test_period:测试集起止时间。
+            process_type:
+                append:学习数据先经过推理处理器,再经过学习处理器。
+                其他值：推理和学习数据分别从 raw_df 开始处理。
+        """
         self.df: pl.DataFrame = df
 
-        # DataFrames for processed data
-        self.result_df: pl.DataFrame
-        self.raw_df: pl.DataFrame
-        self.infer_df: pl.DataFrame
-        self.learn_df: pl.DataFrame
+        # 以下只是类型标注；实际数据会在 prepare_data() 中赋值。
+        self.result_df: pl.DataFrame  # 原始行情 + 计算得到的因子和标签。
+        self.raw_df: pl.DataFrame     # 保留时间、股票代码、因子和标签的基础表。
+        self.infer_df: pl.DataFrame   # 经过推理处理器处理的数据。
+        self.learn_df: pl.DataFrame   # 经过学习处理器处理的数据。
 
-        # New version
+        # 记录各个数据区间，此时尚未实际按时间筛选数据。
         self.data_periods: dict[Segment, tuple[str, str]] = {
             Segment.TRAIN: train_period,
             Segment.VALID: valid_period,
             Segment.TEST: test_period
         }
 
+        # 保存尚未计算的因子表达式：因子名 -> 表达式。
+        # 表达式可以是字符串，也可以是 Polars Expr。
         self.feature_expressions: dict[str, str | pl.expr.expr.Expr] = {}
+        
+         # 保存外部已经算好的因子表：因子名 -> 结果表。
+        # 结果表预期包含 datetime、vt_symbol、data 列。
         self.feature_results: dict[str, pl.DataFrame] = {}
+        
+        # 保存标签表达式；空字符串表示没有配置标签计算。
         self.label_expression: str = ""
 
+        # 控制学习数据是否接着推理数据的处理结果继续处理。
         self.process_type: str = process_type
+        
+        # 处理器按注册顺序执行，前一个处理器的输出作为下一个的输入。
         self.infer_processors: list = []
         self.learn_processors: list = []
 
@@ -62,7 +83,13 @@ class AlphaDataset:
         result: pl.DataFrame | None = None
     ) -> None:
         """
-        Add a feature expression
+        添加一个因子。
+
+        两种方式：
+            expression:登记表达式,稍后统一计算。
+            result:直接传入已经计算好的因子结果。
+
+        同一次调用不能同时提供两者。
         """
         if expression is not None and result is not None:
             raise ValueError("Only one of 'expression' or 'result' can be provided")
@@ -74,7 +101,9 @@ class AlphaDataset:
 
     def set_label(self, expression: str) -> None:
         """
-        Set the label expression
+        设置标签表达式，例如未来某个持有期的收益率表达式。
+
+        这里只保存规则, prepare_data() 才真正计算。
         """
         self.label_expression = expression
 

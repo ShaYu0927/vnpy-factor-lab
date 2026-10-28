@@ -10,12 +10,10 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 
-from vnpy.alpha import (
-    AlphaDataset,
-    AlphaModel,
-    Segment,
-    logger
-)
+from vnpy.alpha.dataset.dataset_template import AlphaDataset
+from vnpy.alpha.model.model_template import AlphaModel
+from vnpy.alpha.dataset.dataset_utility import Segment
+from vnpy.alpha.alpha_logger import logger
 
 
 

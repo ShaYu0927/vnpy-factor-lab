@@ -16,7 +16,7 @@ import polars as pl
 from vnpy.common.common_logger import get_logger
 from vnpy.alpha.alpha_formula import Alpha
 from vnpy.alpha.alpha_domain import FactorFrame, MarketFrame
-from vnpy.alpha.expression import ExpressionAnalyzer
+from vnpy.alpha.expression.expression_analyzer import ExpressionAnalyzer
 from vnpy.alpha.alpha_sample_diagnostics import eligible_samples, with_history_counts
 from vnpy.alpha.alpha_time_split import (
     SessionSplit,

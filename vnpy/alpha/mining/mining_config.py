@@ -6,7 +6,9 @@ import json
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from vnpy.alpha.expression import ConstantNode, ExpressionParser, OperatorCategory, WindowNode, create_default_registry
+from vnpy.alpha.expression.expression_node import ConstantNode, WindowNode
+from vnpy.alpha.expression.expression_parser import ExpressionParser
+from vnpy.alpha.expression.expression_operator import OperatorCategory, create_default_registry
 
 
 def positive_int(name: str, value: int) -> None:

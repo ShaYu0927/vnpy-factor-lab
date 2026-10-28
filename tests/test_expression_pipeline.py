@@ -7,7 +7,8 @@ import pytest
 
 from vnpy.alpha.alpha_formula import Alpha
 from vnpy.alpha.alpha_engine import AlphaEngine
-from vnpy.alpha.expression import ExpressionAnalyzer, ExpressionParser
+from vnpy.alpha.expression.expression_analyzer import ExpressionAnalyzer
+from vnpy.alpha.expression.expression_parser import ExpressionParser
 
 
 def market_frame() -> pl.DataFrame:

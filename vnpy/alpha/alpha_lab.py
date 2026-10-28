@@ -8,12 +8,11 @@ from functools import lru_cache
 
 import polars as pl
 
-from vnpy.trader.object import BarData
-from vnpy.trader.constant import Interval
-from vnpy.trader.utility import extract_vt_symbol
+from vnpy.alpha.alpha_trading import BarData, Interval, extract_vt_symbol
 
-from .dataset import AlphaDataset, to_datetime
-from .model import AlphaModel
+from vnpy.alpha.dataset.dataset_template import AlphaDataset
+from vnpy.alpha.dataset.dataset_utility import to_datetime
+from vnpy.alpha.model.model_template import AlphaModel
 
 
 class AlphaLab:

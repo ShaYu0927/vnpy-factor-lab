@@ -4,8 +4,7 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
-from vnpy.trader.object import BarData, TradeData, OrderData
-from vnpy.trader.constant import Offset, Direction
+from vnpy.alpha.alpha_trading import BarData, Direction, Offset, OrderData, TradeData
 
 
 if TYPE_CHECKING:

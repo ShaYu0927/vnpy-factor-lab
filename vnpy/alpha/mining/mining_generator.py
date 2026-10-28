@@ -4,12 +4,18 @@ from __future__ import annotations
 
 from collections import Counter
 from random import Random
-from typing import Iterator
+from collections.abc import Iterator
 
-from vnpy.alpha.expression import (
-    ArgumentKind, ConstantNode, ExpressionAnalyzer, FieldNode, Node, OperatorNode,
-    PolarsCompiler, WindowNode, create_default_registry,
+from vnpy.alpha.expression.expression_operator import ArgumentKind, create_default_registry
+from vnpy.alpha.expression.expression_node import (
+    ConstantNode,
+    FieldNode,
+    Node,
+    OperatorNode,
+    WindowNode,
 )
+from vnpy.alpha.expression.expression_analyzer import ExpressionAnalyzer
+from vnpy.alpha.expression.expression_polars_compiler import PolarsCompiler
 
 from .mining_config import ExpressionIterationConfig, SearchSpace, positive_int
 from .mining_schema import Candidate, GenerationBatch, tree_fingerprint
@@ -47,15 +53,15 @@ class ExpressionGenerator:
         budget: 这一棵子树允许使用的最大节点数。
         require_field: 是否要求生成结果包含行情字段。
         """
-        
+
          # 算子自己占一个节点，每个参数至少占一个节点。
         choices = [spec for spec in self.specs if 1 + spec.min_args <= budget]
         if depth <= 1 or not choices or self.random.random() < 0.30:
             if not require_field and self.space.constants and self.random.random() < 0.35:
                 return ConstantNode(self.random.choice(self.space.constants))
             return FieldNode(self.random.choice(self.space.fields))
-        
-        
+
+
         # 以下情况停止生长，返回一个叶子节点：
         # 1. 深度只剩一层；
         # 2. 没有预算装得下的算子；
@@ -86,6 +92,26 @@ class ExpressionGenerator:
         """按配置生成完整候选树，尚未进行分析和编译检查。"""
         return self._grow(self.space.max_depth, self.space.max_nodes, require_field=True)
 
+    def validate_tree(self, tree: Node):
+        """Apply search budgets, field/type checks and actual compiler checks."""
+        if tree.depth > self.space.max_depth:
+            raise ValueError(f"depth {tree.depth} exceeds max_depth {self.space.max_depth}")
+        nodes = list(tree.walk())
+        if len(nodes) > self.space.max_nodes:
+            raise ValueError(f"node count {len(nodes)} exceeds max_nodes {self.space.max_nodes}")
+        for node in nodes:
+            if isinstance(node, OperatorNode) and node.name not in self.space.operators:
+                raise ValueError(f"operator {node.name!r} is outside search_space.operators")
+            if isinstance(node, WindowNode) and node.value not in self.space.windows:
+                raise ValueError(f"window {node.value} is outside search_space.windows")
+            if isinstance(node, ConstantNode) and node.value not in self.space.constants:
+                raise ValueError(f"constant {node.value} is outside search_space.constants")
+        analysis = self.analyzer.analyze(tree, set(self.space.fields))
+        if analysis.lookback > self.space.max_lookback:
+            raise ValueError(f"lookback {analysis.lookback} exceeds max_lookback {self.space.max_lookback}")
+        self.compiler.compile(tree, available_fields=set(self.space.fields))
+        return analysis
+
     def grow_subtree(self, *, depth: int, budget: int, require_field: bool) -> Node:
         """
         按照调用方给出的限制生成子树。
@@ -93,6 +119,22 @@ class ExpressionGenerator:
         后续实现变异时，可以用新子树替换原表达树的一部分
         """
         return self._grow(depth, budget, require_field)
+
+    def grow_from_template(self, tree: Node) -> Node | None:
+        """Change one mutable site without growing or deleting any subtree.
+
+        Validation and compilation belong to the accepting engine. Return None
+        when the configured template has no mutable positions.
+        """
+        from .ga.ga_structure import point_replacements
+        from .ga.ga_tree import _nodes, _replace
+
+        sites = [(path, choices) for path, node in _nodes(tree)
+                 if (choices := point_replacements(node, self.space))]
+        if not sites:
+            return None
+        path, choices = self.random.choice(sites)
+        return _replace(tree, path, self.random.choice(choices))
 
     def generate_batch(self, count: int, max_attempts: int) -> GenerationBatch:
         """
@@ -125,7 +167,7 @@ class ExpressionGenerator:
                 rejected["lookback_limit"] += 1
                 continue
             self.compiler.compile(tree, available_fields=set(self.space.fields))
-            
+
             # 保存通过检查的候选及其元信息
             candidates.append(Candidate(tree, self.batch_index, analysis.lookback, tuple(sorted(analysis.fields))))
         # 返回候选和生成统计。

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from vnpy.alpha.expression import FieldNode, Node, OperatorNode
+from vnpy.alpha.expression.expression_node import FieldNode, Node, OperatorNode
 
 
 from collections.abc import Iterator
 
-from vnpy.alpha.expression import FieldNode, Node, OperatorNode
+from vnpy.alpha.expression.expression_node import FieldNode, Node, OperatorNode
 
 
 def _replace(node: Node, path: tuple[int, ...], replacement: Node,) -> Node:

@@ -1,8 +1,31 @@
 """Subtree crossover between two alpha expressions."""
 from __future__ import annotations
 from random import Random
-from vnpy.alpha.expression import Node, WindowNode
+from vnpy.alpha.expression.expression_node import Node, WindowNode
 from .ga_tree import _field_dependent, _nodes, _replace
+from .ga_structure import structure_signature
+
+
+class RestrictedCrossover:
+    """Copy a changed subtree at the same path between identical templates."""
+
+    def __init__(self, random: Random) -> None:
+        self.random = random
+
+    def cross(self, left: Node, right: Node) -> Node | None:
+        if structure_signature(left) != structure_signature(right):
+            return None
+        donors = dict(_nodes(right))
+        sites = [(path, donors[path]) for path, node in _nodes(left)
+                 if path and node != donors[path]
+                 and structure_signature(node) == structure_signature(donors[path])]
+        if not sites:
+            return None
+        path, donor = self.random.choice(sites)
+        child = _replace(left, path, donor)
+        if child == left or child == right:
+            return None
+        return child
 
 
 class Crossover:

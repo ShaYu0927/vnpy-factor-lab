@@ -2,7 +2,10 @@ import numpy as np
 import polars as pl
 from sklearn.linear_model import LinearRegression  # type: ignore
 
-from vnpy.alpha import AlphaDataset, AlphaModel, Segment, logger
+from vnpy.alpha.dataset.dataset_template import AlphaDataset
+from vnpy.alpha.model.model_template import AlphaModel
+from vnpy.alpha.dataset.dataset_utility import Segment
+from vnpy.alpha.alpha_logger import logger
 from vnpy.alpha.model.model_reweighter import Reweighter, validate_weights
 
 
@@ -19,12 +22,10 @@ class LinearRegressionModel(AlphaModel):
         dataset: AlphaDataset,
         reweighter: Reweighter | None = None,
     ) -> None:
-        """Fit the model with the chronological train and valid segments."""
+        """Fit only training rows; validation remains available for model selection."""
         df_train: pl.DataFrame = dataset.fetch_learn(Segment.TRAIN)
-        df_valid: pl.DataFrame = dataset.fetch_learn(Segment.VALID)
-
         df_learn: pl.DataFrame = (
-            pl.concat([df_train, df_valid])
+            df_train
             .unique(subset=["datetime", "vt_symbol"])
             .sort(["datetime", "vt_symbol"])
         )

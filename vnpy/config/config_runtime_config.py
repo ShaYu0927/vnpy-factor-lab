@@ -12,7 +12,7 @@ from vnpy.alpha.alpha_time_split import TimeSplitConfig, parse_time_split_config
 DEFAULT_FREQUENCY = "1d"
 DEFAULT_FACTOR_MODE = os.getenv("VNPY_FACTOR_MODE", "thread")
 DEFAULT_FACTOR_MAX_WORKERS = int(os.getenv("VNPY_FACTOR_MAX_WORKERS", "4"))
-DEFAULT_RUNTIME_CONFIG = Path(__file__).resolve().parents[2] / "config" / "config_runtime_basic_alphas.json"
+DEFAULT_RUNTIME_CONFIG = Path(__file__).resolve().parents[2] / "config" / "config_runtime_warm_start.json"
 
 EVENT_ML_SIGNAL = "eMlSignal"
 
@@ -79,6 +79,10 @@ def load_runtime_config(path: str | Path) -> RuntimeConfig:
     batch = parse_history_batch_config(raw.get("history_batch", {}), config_path.parent)
     if batch is not None and raw.get("parquet_import", {}).get("enabled", False):
         raise ValueError("history_batch and parquet_import cannot both be enabled")
+    from vnpy.alpha.mining.mining_replay import parse_genetic_replay_config
+    genetic = parse_genetic_replay_config(raw.get("genetic_search", {}), config_path.parent, time_split)
+    if genetic is not None and (batch is not None or raw.get("parquet_import", {}).get("enabled", False)):
+        raise ValueError("genetic_search requires replay; disable history_batch and parquet_import")
 
     try:
         mode = RunMode(raw["mode"])
@@ -102,6 +106,9 @@ def load_runtime_config(path: str | Path) -> RuntimeConfig:
             raise ValueError("parquet progress_every must be greater than zero")
         if isinstance(parquet.batch_size, bool) or not isinstance(parquet.batch_size, int) or parquet.batch_size <= 0:
             raise ValueError("parquet batch_size must be a positive integer")
+        from vnpy.factor.factor_pool_runtime import parse_factor_pool_config, validate_pool_replay
+        if parse_factor_pool_config(raw.get("factor_pool", {}), config_path.parent) is not None:
+            validate_pool_replay(raw, parquet)
         return RuntimeConfig(mode=mode, parquet=parquet, raw=raw, config_dir=config_path.parent, time_split=time_split)
     except TypeError as exc:
         raise ValueError(f"invalid '{mode.value}' configuration: {exc}") from exc

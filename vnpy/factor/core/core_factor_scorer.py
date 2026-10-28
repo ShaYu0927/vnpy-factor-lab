@@ -2,7 +2,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 import polars as pl
-from vnpy.trader.object import BarData
+from vnpy.factor.core.core_factor_data_builder import BarData
 
 
 @dataclass

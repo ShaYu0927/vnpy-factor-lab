@@ -1,6 +1,6 @@
 """Factor calculation public API."""
 
-from .core import (
+from vnpy.factor.core.core_factor_engine import (
     ExecutionMode,
     Factor,
     FactorBatchResult,

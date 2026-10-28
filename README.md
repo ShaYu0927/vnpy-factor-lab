@@ -1,8 +1,276 @@
-# Alpha 因子研究与行情回放
+# Alpha 因子研究、热启动遗传搜索与行情回放
 
 基于 vn.py 改造的量化研究项目，围绕本地 Parquet 行情、因子表达式计算、因子自动搜索及事件驱动的行情回放展开。
 
 本文记录项目现状和每日更新。设计方案与已实现功能分别标明，更新按日期倒序排列。
+
+## 模型公共底座：复用已有有效因子
+
+2026-10-27：在已有 `vnpy/alpha/modeling/` 上补齐公共流程，不重新搭建因子挖掘模块：
+
+```text
+已有有效因子 / 协同池成员公式
+  → 因子矩阵 X + 延后入场的未来收益 y（保留日期、代码及标签端点）
+  → 按共同交易日切分 train / valid / test，清除越界标签
+  → 只用 train 拟合预处理和模型；valid 用于评价或早停
+  → 公共评价：MSE / RMSE / MAE / R²、每日 IC / Rank IC、分组收益
+  → test 预测排名 → 延后成交、等权调仓、费用与滑点 → 组合净值
+```
+
+模型实现继续使用 `vnpy/alpha/model/` 下的 `AlphaModel.fit(dataset)` 和
+`AlphaModel.predict(dataset, segment)`。`model_factory.create_model()` 支持
+`linear`、`lasso`、`ridge`、`random_forest`、`lightgbm`、`mlp`；后两者分别需要可用的
+LightGBM、PyTorch 环境。自定义 `AlphaModel` 可直接传入工作流，无需修改公共数据、评价和回测代码。
+线性回归和 Lasso 已改为仅拟合 train，不再合并 valid；拟合阶段不向任何模型提供 test 行。
+
+在本 README 所在目录先运行合成数据示例：
+
+```powershell
+..\.venv\Scripts\python.exe -m vnpy.alpha.modeling.modeling_experiment --demo
+```
+
+复用已经生成的协同池时，显式指定实际 `pool.json` 路径：
+
+```powershell
+..\.venv\Scripts\python.exe -m vnpy.alpha.modeling.modeling_experiment --pool data/alpha_synergy/实际运行目录/pool.json
+```
+
+默认配置是 `config/config_modeling.json`。行情沿用其中 `market.runtime_config` 指向的已有
+运行配置；这里只加载行情，不启动 GA、事件回放或实盘。`--model linear` 等参数可以切换模型
+（同时清空原模型的专属参数）；需要模型参数时编辑配置的 `model.parameters`。MLP 自动从
+因子数量确定 `input_size`，若手动指定则必须与输入数量一致。默认行情配置沿用现有池回放的
+100 只股票范围，可在 `market.runtime_config` 中切换。
+
+池输入复用成员公式和共同预热长度，预测模型在 train 上学习自己的系数，不使用原池组合权重。
+池的 `sample.train_end_exclusive` 必须不晚于模型 valid 起点，否则拒绝运行，避免先用验证或测试
+行情选因子再回测。默认训练比例 0.7 与现有因子池默认设置一致，但仍会检查实际边界。
+若已经有因子矩阵和行情表，可在配置中改用 `factors.file`、`market.file` 两个 Parquet 路径；
+相对路径以配置文件目录为基准，文件必须含 `datetime`、`vt_symbol`，行情另需 `close`。
+`feature_names` 可显式指定有效因子列；`factors.train_end_exclusive` 可提供因子筛选训练边界。
+未提供来源边界的因子文件会在 manifest 中标为未验证，调用者仍须保证因子因果性和训练期筛选。
+
+Python 直接接入已有因子结果：
+
+```python
+from vnpy.alpha.model.model_factory import create_model
+from vnpy.alpha.modeling import AlphaModelWorkflow, RankingBacktestConfig
+
+# factors: datetime、vt_symbol、有效因子列；market: 同键行情表，至少含 close。
+result = AlphaModelWorkflow(
+    feature_names=["momentum_5", "volatility_5"],
+    horizon=5,
+    model=create_model("ridge", alpha=1.0),
+    standardize=True,
+    backtest_config=RankingBacktestConfig(top_k=30, rebalance_every=5),
+).run_frames(factors, market)
+
+# 模型保存后，统一使用 artifact.predict_frame()，无需访问内部 sklearn/Torch 对象。
+result.artifact.save("data/model.pkl")
+```
+
+每次 CLI 运行创建独立的 `data/model_experiments/model_.../`，保存 `manifest.json`、
+`split.json`、`model.pkl`、`metrics.json`、valid/test 预测、每日 IC、分组收益、最新排名，以及
+`portfolio_daily.csv`、`trades.csv`。失败运行记录原因。test 尾部尚无标签的行仍可产生信号，
+不会因未来收益未知而从策略回测中删除。
+
+当前回测是日频研究基线：收盘信号最早在后续交易日收盘成交，标签默认
+`close[t+1+horizon] / close[t+1] - 1`，共同交易日上的缺失端点不会跳到该股下一条行情。
+采用可分割股数和比例费用，配置中的费用只是演示参数；支持行情提供的 `can_buy`、`can_sell`
+交易标记，零成交量不成交，持仓缺失有效估值价格时明确失败。尚不自动推断 ST、涨跌停、
+整手和公司行动，价格需由数据侧提供一致口径。分组收益是预测期累计收益诊断，允许持有期
+重叠，不作为扣费净值。`--demo` 只验证流程，不代表真实市场效果。
+
+相关验证见 `tests/test_modeling_workflow.py`，维护套件运行命令为
+`..\.venv\Scripts\python.exe -m pytest tests -q`。已复用现有 5 因子池和 100 只股票、
+5,600 条真实日线跑通训练、统一评价和回测；本例测试回测仅 9 个交易日，只用于验证接入。
+
+## 快速启动：main 自动执行热启动 GP
+
+**在 IDE 中直接运行 [vnpy/vnpy_main.py](vnpy/vnpy_main.py)，即可启动热启动遗传搜索、冻结候选、回放留出段并生成评价报告。** 无需先手动运行遗传算法模块。
+
+命令行启动方式相同。在包含本 README、`pyproject.toml` 和 `vnpy/` 的项目目录执行：
+
+```powershell
+python vnpy/vnpy_main.py
+```
+
+当前工作区有两层同名目录，实际项目目录为 `E:\GitHupCode\vnpy-master\vnpy-master`；已有虚拟环境位于外层 `.venv`。在本机也可直接执行：
+
+```powershell
+cd E:\GitHupCode\vnpy-master\vnpy-master
+..\.venv\Scripts\python.exe vnpy\vnpy_main.py
+```
+
+使用已安装项目依赖及 alpha 可选依赖的 Python 环境。默认配置为 [config/config_runtime_warm_start.json](config/config_runtime_warm_start.json)，由 [config_runtime_config.py](vnpy/config/config_runtime_config.py) 中的 `DEFAULT_RUNTIME_CONFIG` 定位；在 IDE 中无需设置命令行参数。切换配置时使用 `--config`。
+
+### 启动前配置行情与种子
+
+编辑默认配置中的以下字段：
+
+| 配置项 | 当前值 | 作用 |
+| --- | --- | --- |
+| `parquet.root` | `F:/Quantitative/parquet/basic_data/day_bar` | 本地行情根目录，换成实际存在的目录 |
+| `parquet.start` / `parquet.end` | `2026-01-01` / `2026-03-31` | 本次研究与回放的行情范围 |
+| `parquet.markets` / `parquet.symbols` | `SHSE,SZSE` / `null` | 沪深市场，不按固定代码名单截取股票 |
+| `alphas` | 6 个基础公式 | 同时作为固定回放因子和热启动搜索起点 |
+| `time_split.train_fraction` | `0.7` | 按共享交易日将前 70% 分为训练段，其余为留出段 |
+| `genetic_search.enabled` | `true` | 启用自动搜索与候选冻结流程 |
+| `genetic_search.evolution.strategy` | `warm_start` | 每个准入种子独立进行固定结构搜索 |
+| `factor_evaluation.enabled` | `true` | 回放后生成训练段与留出段的因子评价报告 |
+
+当前种子为 `return_1`、`momentum_5`、`ma_bias_5`、`volatility_5`、`volume_ratio_5`、`amplitude_1`。例如，新增种子可以在顶层 `alphas` 数组中追加名称和公式：
+
+```json
+{"name": "mean_price_3", "formula": "Mean(close, 3)"}
+```
+
+种子使用的字段、算子、窗口和常数必须属于 `expression_iteration.search_space`，并通过结构预算、编译与训练评分检查。默认搜索空间允许 `open/high/low/close/volume`、8 种算子、窗口 `1/3/5`，树深度上限 5、节点上限 20、回看上限 20。
+
+**`expression_iteration.enabled=false` 只关闭独立随机公式生成；热启动 GP 仍读取它的 `search_space`。** 热启动搜索的随机种子来自 `genetic_search.evolution.seed`，省略时为 42；`expression_iteration.seed` 不控制这条进化流程。
+
+### main 启动后的自动流程
+
+```text
+vnpy_main.main()
+  → 加载 config_runtime_warm_start.json
+  → ApplicationRuntime.run() 选择 genetic_search 分支
+  → run_genetic_replay() 加载行情并按共享交易日切分
+  → WarmStartEvolutionEngine：对每个准入 alpha 独立搜索
+      第 0 代：仅包含该种子，确定固定树形
+      第 1 轮：保留精英，只用点变异扩展种群
+      后续轮次：锦标赛选亲 → 点变异 / 同路径交叉 / 复制
+      每轮：校验、同代去重、训练评分、保留最优结果
+  → 汇总候选，仅按训练评分选择最多 5 个新公式
+  → 与 6 个固定公式合并，冻结公式和训练确定的方向
+  → 预热历史，从留出段开始发布因子事件到策略接口
+  → 生成因子评价报告
+```
+
+默认每个种子的目标种群为 12 个体、进化 3 轮、保留 1 个精英，每轮最多尝试生成 2,000 次。后续轮次点变异概率为 55%、交叉为 40%、复制为 5%；首轮始终只做点变异。变异可更换字段、窗口、常数或兼容算子，交叉只允许同结构父代在相同路径复制子树，整个搜索保持种子的树形。
+
+多个起点分别搜索后按完整公式去重，实际候选数受重叠公式、无效评分和提前退出影响，不是简单的“种子数 × 种群数 × 代数”。训练段驱动进化；留出段不参与选亲、变异或候选冻结。算法细节见[固定结构热启动 GP](#固定结构热启动-gp)。
+
+### 查看输出与停止原因
+
+默认主入口每次创建独立输出目录，相对 `output_root` 以配置文件目录为基准解析。目录名中的时间戳使用 UTC，后缀用于区分多次运行：
+
+```text
+data/
+├─ alpha_warm_start/evolution_<UTC时间>_<唯一后缀>/
+│  ├─ manifest.json          # 搜索、回放和评价状态，种子准入与各起点结果
+│  ├─ generation_001.json    # 候选事件记录；第 0 代种子也会单独记录
+│  ├─ generation_002.json
+│  └─ alphas.selected.json  # 冻结后的固定公式、新候选及训练方向
+└─ alpha_evaluation/evaluation_<UTC时间>_<唯一后缀>/
+   ├─ manifest.json
+   ├─ summary.csv
+   └─ report.html            # 用浏览器打开，查看因子、周期及训练/留出评价
+```
+
+`generation_*.json` 的文件编号为跨起点事件序号。文件内 `summary.seed_index` 标识种子，`summary.generation` 为该种子的本地代数；`generation=0` 表示种子准入。`manifest.json` 的 `seed_runs` 包含每个起点的最优候选、随机状态、逐轮统计、实际评分次数、缓存命中和停止原因。
+
+| 状态或报错 | 含义与处理 |
+| --- | --- |
+| `completed_generations` | 该起点完成配置的进化轮数 |
+| `attempt_limit_reached` | 某轮在尝试上限内未补满种群，保留已获得的最优结果并结束该起点；查看重复、无效与拒绝原因统计 |
+| `warm_start has no valid training seeds` | 全部种子未通过校验或训练评分，按错误原因检查公式、搜索空间、有效股票数和有效日期数 |
+| `no new candidates with positive training fitness` | 搜索完成，但没有可冻结的新正分候选；主流程明确失败，不直接沿用固定公式继续回放 |
+| `manifest.json` 中 `status=failed` | 读取其中的 `error` 定位搜索、回放或评价失败；未执行到的输出文件可能尚未创建 |
+
+搜索主入口会在日志中记录 `[genetic/generation]` 和 `[genetic/replay]`，评价完成后记录 `[evaluation/complete]` 及报告目录。日志文件位于启动工作目录下的 `logs/`。
+
+仅调试搜索时，可运行下列独立入口。它返回内存结果并打印摘要，不启动回放，也不写入上述运行目录：
+
+```powershell
+python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime_warm_start.json
+```
+
+当前已完成算法约束、主入口接入及留出数据隔离的测试验证；尚未完成真实市场上与随机 GP 的等预算收益效果比较。策略模块目前提供因子事件接口，具体买卖规则、下单和成交闭环仍需接入。
+
+## 协同池接入因子模块
+
+已打通冻结协同组合到因子与策略事件链的加载路径：
+
+```text
+GA 候选 → 协同池拟合与筛选 → pool.json
+                                  ↓
+主入口 factor_pool → RealtimeFactorModule → 原始因子 + synergy_score → FACTOR → 策略接口
+```
+
+使用 [config/config_runtime_pool.json](config/config_runtime_pool.json) 运行已有研究组合：
+
+```powershell
+python vnpy/vnpy_main.py --config config/config_runtime_pool.json
+```
+
+示例引用本机已有的 5 因子池和训练时的 100 只股票，行情范围为 2026 年一季度，`batch_size=17` 用于验证跨批次截面对齐。替换研究结果时修改 `factor_pool.path`；替换数据源和股票范围时修改 `parquet`。池路径和输出路径相对配置文件目录解析。不带 `--config` 启动主入口时使用下文的热启动 GP 配置；加载冻结因子池时使用这里的显式配置。
+
+```json
+"factor_pool": {
+  "enabled": true,
+  "path": "../data/alpha_synergy/实际运行目录/pool.json",
+  "name": "synergy_score",
+  "output_root": "../data/alpha_pool_replay"
+}
+```
+
+`factor_pool` 分支只读取冻结公式和权重，要求关闭 `genetic_search`、`expression_iteration`、`history_batch`、`parquet_import` 和 `factor_evaluation` 的 `enabled`，并显式设置日频 `parquet.symbols`。组合因子名称不能与原始因子或索引列冲突。可在顶层 `alphas` 中追加其他必需因子，池成员会自动注册；同名不同公式明确失败。
+
+研究和事件计算共同调用 [alpha_normalization.py](vnpy/alpha/alpha_normalization.py) 的截面去均值、单位 L2 标准化函数。运行时沿用全部有符号权重，不拟合、不依据回放结果改变因子，也不重新归一化权重。组合值和原始因子同时写入 `AlphaSample.features` 与 `FactorBatchResult`；策略可通过 `factor_names=["synergy_score"]` 订阅。事件附带池文件 SHA-256、版本和组合定义，供消费者追溯。
+
+截面处理约定：
+
+- 即使公式均为时序因子，也必须等显式股票池中所有股票的当日行情到齐后才能合成，只发布一次。
+- 缓存至少保留池导出的共同预热长度；预热不足或尚在池训练边界之前时只更新历史，不发布组合因子。
+- 缺少当日行情时不使用旧 Bar 顶替，不缩小股票池。回放在每个时间点发送 `BAR` 事件的 `flush_at` 标记，关闭未齐截面并记录原因；其他行情调用方可在快照结束时发送同样标记，或调用服务的 `finish_timestamp(at)`。下一时间点到达时也会关闭上一截面。
+- 任一必需因子缺失、非有限或在截面内恒定时，整个截面不发布，并记录 `invalid_cross_section`。含截面算子的公式还要求所需历史时间对齐。
+- 已结束时间点的重复行情、时间倒退和周期不匹配明确报错。缓存中的历史组合样本保留原时间，未发布日期不生成新组合事件。
+
+每次运行创建 `data/alpha_pool_replay/pool_replay_.../`，保存原池的完整 `pool.snapshot.json` 和 `manifest.json`。记录包括实际发布数量、预热/训练历史/缺失/无效截面统计、最后截面状态及最新样本；失败运行记录 `status=failed`。若没有发布任何组合样本，明确失败。旧的 `inference_ready=false` 研究池在具有兼容归一化和预热声明时也可显式加载，不改写源文件；新研究结果导出 `inference_ready=true`，仅表示支持冻结组合计算，不表示已经验证样本外收益。旧池未记录 `min_assets` 时采用至少 2 只股票的计算下限，新导出保留训练时的阈值。
+
+2026-10-19 已使用真实行情完成 100 股票、5,600 条日线的端到端回放：19 个预热截面、20 个训练历史截面，2026-03-09 至 2026-03-31 的 17 个截面产生 1,700 份样本并送达策略模块。与离线完整行情逐条比较组合值，最大差异 `2.78e-16`，源池文件保持不变。相关测试覆盖真实 GA 导出、策略按组合名订阅、负权重、固定样本口径、缺失/异常截面、禁止运行时拟合以及多次运行重新加载组合，见 `tests/test_factor_pool_replay.py`。
+
+## 冻结因子池：沪深 A 股排名
+
+已增加独立选股研究入口，读取现有协同池的 `pool.json`，固定公式和有符号权重，计算指定交易日的沪深 A 股排名。该入口不重新挖掘、不拟合权重，也不计算未来收益或发送订单。
+
+```powershell
+python -m vnpy.alpha.selection.selection_ranking --pool data/alpha_synergy/synergy_20261018T144940Z__o5cfx7i/pool.json --as-of 2026-09-15 --top 50
+```
+
+`--config` 默认读取 `config/config_runtime_basic_alphas.json`。行情起点、数据源及市场沿用配置，要求 `parquet.symbols=null`，不截取前若干只股票；`--as-of` 指定精确的信号日期，并覆盖配置行情终点。不指定时使用配置范围内最新的实际行情日期。指定日期缺少 A 股行情时明确失败，不自动回退。行情起点须提供足够预热历史；训练结束边界之前的排名明确拒绝。
+
+排名范围按代码限定为沪市主板、科创板、深市主板和创业板（`SHSE.60/68`、`SZSE.00/30`），不包含北交所、ETF、债券及 B 股。首先计算完整历史中的因子，再在信号日筛掉无当日行情、无正成交量、OHLC 无效、预热不足或任一因子非有限的股票。所有因子使用同一有效股票截面去均值并缩放为单位 L2 范数，沿用池训练的归一化算法，最后求 `score = Σ(normalized_factor × frozen_weight)`。权重允许为负，不取绝对值，也不转换为资金仓位。按分数降序排列，同分按代码升序给出连续序号。若某个因子在当日截面恒定，或整个组合分数退化，明确失败，不静默丢弃因子或修改权重。
+
+每次新建 `data/stock_ranking/ranking_.../`，可用 `--output-root` 修改输出根目录：
+
+| 文件 | 内容 |
+| --- | --- |
+| `top.csv` | 前 N 只股票；N 由 `--top` 指定，默认 50 |
+| `ranking.csv`、`ranking.parquet` | 完整有效排名、分数、收盘价、成交量、原始因子值、标准化值及各因子贡献 |
+| `excluded.csv` | 被排除的历史股票代码、最近行情日期及排除原因 |
+| `manifest.json` | 实际信号日期、行情口径、有效数量、排除统计、公式权重与训练样本说明 |
+| `pool.snapshot.json` | 原池文件的完整副本；不修改原池及其 `inference_ready` 标记 |
+
+`factor_1`、`normalized_1`、`contribution_1` 等短列名与原公式的对应关系记录在 `manifest.json`。只读取信号日期及之前的行情，不把未来上市股票加入历史排名，不前向填充缺失行情。
+
+2026-10-19 使用现有的 5 因子研究池，在本地沪深行情最新日期 **2026-09-15** 完成运行：5,196 只股票获得排名，42 只被排除；另在默认一季度范围的 2026-03-31 验证了 5,174 只股票排名。该池是在 100 只股票上训练的研究组合，扩展到全市场后的效果尚未验证；分数只代表该组合的相对偏好，不是预期收益率。当前不识别 ST 状态，也不保证次日可成交。相关验证见 `tests/test_selection_ranking.py`。
+
+## 协同因子池：第一阶段
+
+已提供独立研究入口，将现有 GA 每代生成的候选送入协同因子池。沿用配置中的行情范围、交易日切分、`genetic_search.evolution` 和 `expression_iteration.search_space`；不启动行情回放或策略。
+
+在项目目录运行（使用已安装项目依赖的 Python 环境）：
+
+```powershell
+python -m vnpy.alpha.mining.mining_synergy --config config/config_runtime_basic_alphas.json --capacity 10 --ridge 0.001
+```
+
+默认每次新建 `data/alpha_synergy/synergy_.../`，输出 `pool.json`、`manifest.json` 和各代候选记录；`--output-root` 可指定相对当前工作目录的输出根目录。`pool.json` 包含原始公式、有符号权重、训练组合 IC/Rank IC、固定样本范围、标签周期及每次候选的接受/拒绝原因。
+
+池使用每日截面去均值、单位 L2 归一化和岭回归拟合权重，按实际训练期平均 Pearson IC 的增量接受候选。达到容量时移除绝对权重最小的因子，重新拟合保留成员再比较。单因子 IC 不作为入池门槛，负权重允许因子间抵消共同成分。只使用信号和标签退出日期都早于留出边界的样本；所有候选统一按搜索空间最大回看长度预热，并使用同一组评价行。缺失、非有限或任一天截面恒定的候选直接拒绝，不通过删减样本提高分数。训练段预热并清理边界后必须至少剩余 `min_days` 个有效截面。
+
+这一研究入口负责 **GA 候选的组合选择**：GA 父代评分仍沿用已有单因子适应度，留出段不参与组合拟合或接受判断。非空组合导出标记 `inference_ready=true`，可由上面的 `factor_pool` 分支冻结加载；研究入口自身不启动事件回放，也未增加 PPO。训练组合 IC 的提高仅用于研究筛选，样本外有效性仍需独立评价。相关验证见 `tests/test_mining_pool.py`。
 
 ## 文件命名约定
 
@@ -10,7 +278,7 @@
 
 Python 包入口使用 `__init__.py`；测试使用 `test_*.py`，测试配置使用 `conftest.py`。`pyproject.toml`、`package.json`、锁文件、Vite 的 `index.html`、`README.md` 和 `LICENSE` 使用对应工具的标准名称。依赖目录、缓存、日志、行情数据和构建产物采用各自工具生成的名称。
 
-应用入口为 `python vnpy/vnpy_main.py`，默认读取 `config/config_runtime_basic_alphas.json`。文件名规则由 `tests/test_project_naming.py` 检查，新增模块也应使用相同约定。
+应用入口为 `python vnpy/vnpy_main.py`，默认读取 `config/config_runtime_warm_start.json`，自动执行固定结构热启动 GP。文件名规则由 `tests/test_project_naming.py` 检查，新增模块也应使用相同约定。
 
 ## 项目目标
 
@@ -55,9 +323,10 @@ flowchart LR
 | 未来收益标签与 Rank IC 评价 | 已接入主入口，调用 Alphalens，输出训练/留出分段报告 |
 | 行情事件回放 | 已验证 100 只股票真实行情、批量因子计算和策略模块接收事件 |
 | 回放因子与策略配置 | 默认加载 6 个基础因子公式；策略模块保留接口，但不预置具体策略 |
-| 生成因子转策略 | 因子值已能送达策略接口；候选筛选、交易规则和订单闭环尚未自动接入 |
+| 生成因子转策略 | 固定因子、GA 冻结候选和协同池组合因子可送达策略接口；交易规则和订单闭环尚未自动接入 |
 | 表达式随机迭代 | 主入口生成候选、计算及评价；尚不按评价结果自动筛选或进化 |
-| 交叉变异和进化搜索 | 独立研究入口已实现训练集 Rank IC 评分、选择、变异和交叉；1000 个候选的试运行已完成，尚未接入主入口或固定因子库 |
+| 交叉变异和进化搜索 | 主入口默认执行固定结构热启动 GP；支持独立种子搜索、点变异、同路径交叉、精英保留和有限退出，并按训练评分冻结候选后回放留出段 |
+| 协同池组合加载 | 主入口 `factor_pool` 分支加载公式与权重，完整截面对齐后发布组合因子，已验证真实行情到策略模块的事件链 |
 | 固定因子库导出与加载 | 已完成设计，尚未实现 |
 | 模型训练 | 已有独立流程，尚未与自动搜索和回放完整衔接 |
 
@@ -67,11 +336,16 @@ flowchart LR
 
 | 入口 | 内容 |
 | --- | --- |
-| [vnpy/vnpy_main.py](vnpy/vnpy_main.py) | 统一应用入口，根据配置执行批量计算、导入或回放；直接运行默认进入回放 |
+| [vnpy/vnpy_main.py](vnpy/vnpy_main.py) | 应用启动入口：初始化日志、加载配置并调用运行实例 |
+| [vnpy/app/app_runtime.py](vnpy/app/app_runtime.py) | `ApplicationRuntime`：选择运行分支，管理模块引擎和退出清理 |
+| [vnpy/replay/replay_parquet.py](vnpy/replay/replay_parquet.py) | `ParquetReplay`：注册因子与策略模块、按时间投递行情、等待队列并统计结果 |
 | [examples/full_market_batch.py](examples/full_market_batch.py) | 全市场批量计算入口，可在 IDE 中直接运行 |
 | [config/config_runtime_full_market.json](config/config_runtime_full_market.json) | 沪深 2026 年全部已有行情、21 个公式、启用批量计算，默认关闭评价 |
-| [config/config_runtime.json](config/config_runtime.json) | 保留的原始行情回放配置，当前入口不默认加载 |
-| [config/config_runtime_basic_alphas.json](config/config_runtime_basic_alphas.json) | 当前默认配置：100 股票、6 个基础公式、15 个自动候选及 Alphalens 评价 |
+| [config/config_runtime_warm_start.json](config/config_runtime_warm_start.json) | 当前默认配置：沪深全市场一季度行情、6 个种子、固定结构热启动 GP、留出段回放及评价 |
+| [config/config_runtime_basic_alphas.json](config/config_runtime_basic_alphas.json) | 基础配置：6 个基础公式、原随机 GP 搜索及 Alphalens 评价 |
+| [vnpy/alpha/mining/ga/ga_warm_start.py](vnpy/alpha/mining/ga/ga_warm_start.py) | 固定结构热启动 GP：独立种子进化、评分缓存、逐代记录及有限退出 |
+| [vnpy/alpha/mining/ga/ga_structure.py](vnpy/alpha/mining/ga/ga_structure.py) | 树形签名与兼容点替换，区分模板与完整公式身份 |
+| [vnpy/alpha/mining/mining_replay.py](vnpy/alpha/mining/mining_replay.py) | 训练候选冻结、留出段回放及运行记录 |
 | [vnpy/alpha/alpha_formula.py](vnpy/alpha/alpha_formula.py) | Alpha 名称与公式定义 |
 | [vnpy/alpha/alpha_engine.py](vnpy/alpha/alpha_engine.py) | 统一因子计算引擎 |
 | [vnpy/alpha/expression/](vnpy/alpha/expression/) | 表达式树、算子、解析、分析与执行 |
@@ -91,7 +365,7 @@ flowchart LR
 
 ## 运行入口与配置
 
-全市场历史批量计算已提供独立入口：[examples/full_market_batch.py](examples/full_market_batch.py)。直接在 IDE 运行该文件，或在项目目录执行 `python examples/full_market_batch.py`，读取 [config/config_runtime_full_market.json](config/config_runtime_full_market.json)。原 `vnpy/vnpy_main.py` 仍默认使用下面的 100 股票回放配置。
+全市场历史批量计算已提供独立入口：[examples/full_market_batch.py](examples/full_market_batch.py)。直接在 IDE 运行该文件，或在项目目录执行 `python examples/full_market_batch.py`，读取 [config/config_runtime_full_market.json](config/config_runtime_full_market.json)。`vnpy/vnpy_main.py` 默认使用下面的沪深全市场一季度回放配置。
 
 ### 全市场批量读取和并行计算
 
@@ -113,7 +387,7 @@ flowchart LR
 
 ### 行情模块与数据流
 
-行情表由全局 `main.module_engine` 注册的独立 `market` 模块长期持有：`ModuleEngine → market ModuleContext → MarketDataStore → MarketSnapshot.frame`。模块实现见 [datafeed_data_market_module.py](vnpy/datafeed/datafeed_data_market_module.py)，快照管理见 [datafeed_data_market_store.py](vnpy/datafeed/datafeed_data_market_store.py)。批量函数通过 `MARKET_LOAD_REQUEST` 请求行情，读盘发生在 `Module-market` 线程；因子引擎使用模块提供的快照进行计算。
+行情表由 `ApplicationRuntime.module_engine` 注册的独立 `market` 模块长期持有：`ModuleEngine → market ModuleContext → MarketDataStore → MarketSnapshot.frame`。模块引擎属于运行实例，入口文件不创建全局引擎。模块实现见 [datafeed_data_market_module.py](vnpy/datafeed/datafeed_data_market_module.py)，快照管理见 [datafeed_data_market_store.py](vnpy/datafeed/datafeed_data_market_store.py)。批量函数通过 `MARKET_LOAD_REQUEST` 请求行情，读盘发生在 `Module-market` 线程；因子引擎使用模块提供的快照进行计算。
 
 ```mermaid
 flowchart TD
@@ -130,7 +404,7 @@ flowchart TD
 
 加载请求在模块队列中处理；请求方等待加载或复用完成，再把 `snapshot.frame` 作为参数传入 `AlphaEngine.calculate_parallel()`。一次加载请求对应整段行情，随后在内存中计算；目前没有读取与因子计算重叠执行的流水线。批量分支到保存或评价结束，策略事件回放使用下文的独立入口。
 
-同一应用内多次调用 `run_from_config()`，相同行情范围和过滤条件复用当前快照；更换公式或并发参数不会重新读盘。模块只持有一份当前快照，切换数据范围时成功加载后整体替换；失败会保留旧快照并将异常返回请求方。外部读取获得共享底层列缓冲区的 DataFrame clone，避免调用方原地改列影响模块数据，已取得的旧快照在刷新后仍可用于完成当前计算。
+在同一个 `ApplicationRuntime` 实例上多次调用 `application.run(config)`，相同行情范围和过滤条件复用当前快照；更换公式或并发参数不会重新读盘。模块只持有一份当前快照，切换数据范围时成功加载后整体替换；失败会保留旧快照并将异常返回请求方。外部读取获得共享底层列缓冲区的 DataFrame clone，避免调用方原地改列影响模块数据，已取得的旧快照在刷新后仍可用于完成当前计算。
 
 **快照不是一条 K 线，而是一次加载得到的整张行情表。**一条日 K 线对应表中的一行，例如 `600000.SHSE` 在 `2026-03-30` 的开高低收、成交量等。假设加载了 100 只股票各 60 个交易日，快照就包含约 6000 行。下面只列出其中两行的收盘价作为示意：
 
@@ -143,30 +417,55 @@ flowchart TD
 
 任务甲先拿到 A，之后磁盘数据更新并刷新为 B：甲仍用 A 的 `10.20` 算完，新开始的任务乙用 B 的 `10.25`。刷新读盘期间，新任务仍可取得 A；B 加载成功后才替换模块当前持有的版本。旧任务未结束时，A 和 B 可能同时占内存。快照只在内存中保留这一版行情的引用，不等于另存一份磁盘备份。
 
-下面的片段用于同一应用运行期间，`config` 为已解析的运行配置，`alpha_engine` 为已经创建的因子引擎：
+下面的片段用于同一应用运行期间，`config` 为启用 `history_batch` 的运行配置，`alpha_engine` 为已经创建的因子引擎：
 
 ```python
-from vnpy.vnpy_main import module_engine
+from vnpy.app.app_runtime import ApplicationRuntime
 from vnpy.datafeed.datafeed_data_market_module import (
     get_market_store, load_market_snapshot, clear_market_data, print_market_table,
 )
 
-# 已运行过一轮后，其他模块可直接取得仍驻留内存的行情。
-snapshot = get_market_store(module_engine).snapshot()
-factors = alpha_engine.calculate_parallel(snapshot.frame)
-
-# 磁盘文件更新后显式刷新；相同配置默认不会自动重读磁盘。
-load_market_snapshot(module_engine, config.parquet, reload=True)
-# 调试：将刷新后的整张表逐行写入 data/market_table.tsv。
-rows = print_market_table(module_engine, output_path="data/market_table.tsv")
-print(f"已输出 {rows} 行")
-# 需要释放行情而保留模块时显式清空。
-clear_market_data(module_engine)
+with ApplicationRuntime() as application:
+    application.run(config)
+    module_engine = application.module_engine
+    # 同一个运行实例保留行情快照，后续轮次可复用。
+    snapshot = get_market_store(module_engine).snapshot()
+    factors = alpha_engine.calculate_parallel(snapshot.frame)
+    # 磁盘文件更新后显式刷新。
+    load_market_snapshot(module_engine, config.parquet, reload=True)
+    rows = print_market_table(module_engine, output_path="data/market_table.tsv")
+    print(f"已输出 {rows} 行")
+    clear_market_data(module_engine)
+# 离开 with 时停止模块、清空并注销行情服务。
 ```
 
-调试时可调用 `print_market_table(module_engine)`，逐行打印当前快照的全部行情；传入 `output_path` 可将全部行列写入制表符分隔文件，路径相对当前工作目录解析。此接口只读取已加载的快照，返回打印的行数，不会将 Polars 的表格显示截断当作完整结果。
+调试时可调用 `print_market_table(module_engine)`，按页打印当前快照的全部行情，显示快照 ID、标的数、日期范围、表内存和每页行号。终端使用对齐边框，所有列均输出，单元格内的换行和制表符会转义显示。`max_rows=20` 仅预览前 20 行，并明确显示省略数量；`page_size=100` 控制每页行数，不暂停等待输入。传入 `output_path` 时始终完整导出 UTF-8 TSV，保留原始字段值，即使同时指定了预览行数也不会截断文件。路径相对当前工作目录解析，返回值为终端实际显示行数或文件导出总行数。该接口只读取已加载的快照，不会隐式加载行情。
 
-每轮批量函数返回后保留行情；`main()` 应用退出时通过 `unregister_market_module()` 排空请求、清空行情并注销模块。进程重启后重新加载。运行记录增加快照 ID、是否复用及原始加载耗时；`read_seconds` 现在包含请求等待时间，命中缓存时不代表发生了读盘。多轮计算仍各自保存因子和行情文件。
+### 日志样式与行情表打印
+
+[common_logger.py](vnpy/common/common_logger.py) 统一控制台日志的毫秒时间、级别和模块名称，多行消息及异常堆栈缩进对齐。支持颜色的终端自动区分日志级别，重定向输出及日志文件不含颜色转义符；`NO_COLOR` 环境变量或 `init_global_logger(color=False)` 可关闭颜色。文件仍记录日期、线程、源码位置，保留按日和大小滚动。退出时排空异步日志队列并关闭文件句柄。
+
+加载行情时只自动打印前 5 行预览；回放首批行情复用同一表格样式。可从日志模块直接调用全局行情表打印接口：
+
+```python
+from vnpy.app.app_runtime import ApplicationRuntime
+from vnpy.common.common_logger import print_market_table
+from vnpy.config.config_runtime_config import DEFAULT_RUNTIME_CONFIG, load_runtime_config
+from vnpy.datafeed.datafeed_data_market_module import load_market_snapshot
+
+config = load_runtime_config(DEFAULT_RUNTIME_CONFIG)
+with ApplicationRuntime() as application:
+    load_market_snapshot(application.module_engine, config.parquet)
+    print_market_table(application.module_engine, max_rows=20)  # 前 20 行
+    print_market_table(application.module_engine, page_size=100)  # 全部行、全部列
+    print_market_table(application.module_engine, output_path="data/market_table.tsv")
+```
+
+完整终端打印逐页写出，不把整张表构造成一个大字符串或塞入异步日志队列。通用 DataFrame 可用 `log_table(frame, title="行情预览", max_rows=5)` 输出日志预览，或用 `print_table(frame, page_size=100)` 完整打印。以上函数均由 `vnpy.common.common_logger` 提供。
+
+全局行情表没有固定股票数、行数或回看窗口上限，保存配置市场、日期及过滤条件内的完整行情字段表；日志仅显示前 5 行不会裁剪实际存储。`batch_size` 只控制回放计算批次，不限制此表。默认遗传搜索和回放分支分别读盘，不会自动填充该全局表；需要全局快照时可调用 `load_market_snapshot(application.module_engine, config.parquet)`，或使用 `history_batch` 分支。表仅保留 `load_frame()` 选择的行情字段，不是源 Parquet 所有列的原样副本。
+
+每轮批量函数返回后保留行情；`ApplicationRuntime.close()` 在应用退出时停止模块，并通过 `unregister_market_module()` 清空行情、注销模块。回放服务只启停因子和策略模块，不停止同一运行实例的行情服务。进程重启后重新加载。运行记录增加快照 ID、是否复用及原始加载耗时；`read_seconds` 包含请求等待时间，命中缓存时不代表发生了读盘。多轮计算仍各自保存因子和行情文件。
 
 `datafeed` 的实现文件统一使用 `datafeed_` 目录前缀，目录职责如下：
 
@@ -194,19 +493,28 @@ vnpy/datafeed/
 
 表内存不包含排序、计算中间结果及其他进程开销；当前没有内存限额或自动分区淘汰机制。耗时来自本机单次连续两轮验证，可能受操作系统缓存影响，不含进程启动，不代表其他机器或数据规模。验证记录保存在本机 `data/validation/market_module.json`，该目录不纳入版本控制。
 
-### 100 标的行情回放
+2026-10-17 移除默认配置的固定股票名单后，再次通过行情模块验证完整存储；本次不执行全市场遗传搜索、因子评价或事件回放：
 
-当前默认加载 `config/config_runtime_basic_alphas.json`，使用 `mode = "parquet"`，并设置 `parquet_import.enabled = false`，因此进入行情回放分支。
+| 数据范围 | 标的数 | 行数 | 行情表估算内存 |
+| --- | ---: | ---: | ---: |
+| 默认配置：2026 年第一季度沪深行情 | 8,293 | 460,370 | 29.4 MiB |
+| 2026 年沪深全部已有行情（截至 9 月 15 日） | 8,594 | 1,418,741 | 90.7 MiB |
+
+两组快照的全部行情字段值均与所选源文件直接读取结果一致，没有因股票数量或批次大小截断；同条件再次加载复用快照，应用退出后释放引用。完整验证脚本和结果保存在本机 `data/validation/validate_full_market_storage.py` 与 `data/validation/full_market_storage.json`。上述范围不包含其他年份及其他交易所。
+
+### 沪深全市场行情回放
+
+当前默认加载 `config/config_runtime_warm_start.json`，使用 `mode = "parquet"`，并设置 `parquet_import.enabled = false`，先执行热启动搜索，再进入留出段行情回放。
 
 启动前根据本机情况检查行情目录、实际可用日期和股票范围。依赖准备好后，使用项目 `.venv` 解释器，在 IDE 中直接运行 `vnpy/vnpy_main.py`，无需命令行参数。
 
-当前已配置 6 个基础因子，并启用 `expression_iteration`，启动时生成 3 批、每批 5 个候选。两类公式自动合并后进入现有因子计算及策略事件链；目前不预置具体策略。真实行情读取、因子计算和策略模块接收事件已验证；策略信号及下单成交尚未验证。若使用横截面公式，现有回放还要求显式股票池及同一时点行情对齐。
+当前已配置 6 个基础因子，并启用 `genetic_search`：先在训练段进行遗传搜索，按训练评分选出最多 5 个新候选，与固定公式合并后冻结。随后预热历史，从留出段开始向策略发布因子事件，回放结束后生成因子评估报告。目前不预置具体策略，主入口未连接下单成交。若使用横截面固定公式，回放要求显式股票池及同一时点行情对齐。
 
 ## 基础因子验证配置
 
-直接运行 `vnpy/vnpy_main.py`，自动加载 [config/config_runtime_basic_alphas.json](config/config_runtime_basic_alphas.json)，执行表达式生成、合并及行情计算。把该配置的 `expression_iteration.enabled` 设为 `false` 可只验证下面 6 个固定公式。默认路径在 `vnpy/config/config_runtime_config.py` 的 `DEFAULT_RUNTIME_CONFIG` 中设置，按源码位置定位，不依赖 IDE 的工作目录。
+直接运行 `vnpy/vnpy_main.py`，自动加载 [config/config_runtime_warm_start.json](config/config_runtime_warm_start.json)，执行固定结构热启动遗传搜索、候选冻结、留出段回放及评估。将 `genetic_search.enabled` 和 `expression_iteration.enabled` 同时设为 `false`，可只验证下面 6 个固定公式。默认路径在 `vnpy/config/config_runtime_config.py` 的 `DEFAULT_RUNTIME_CONFIG` 中设置，按源码位置定位，不依赖 IDE 的工作目录。
 
-默认配置读取 100 只沪市股票在 2026 年第一季度的日线，沿用本地行情目录。股票名单按代码排序，从该区间有完整 56 条记录的 `SHSE.600` 股票中选取前 100 只，仅用于运行验证。`parquet.batch_size = 100` 控制同一时刻每批最多计算的股票数；不足一批和日期切换时也会处理。缺少年度文件时直接报错。基础公式如下：
+默认配置读取沪深市场在 2026 年第一季度已有的全部标的日线，沿用本地行情目录；`parquet.symbols = null` 不按代码筛选，`parquet.markets = "SHSE,SZSE"` 选择沪深市场。不会要求每只标的都有完整季度数据，也不自动限定为普通股票。`parquet.batch_size = 100` 控制同一时刻每批最多计算的股票数；不足一批和日期切换时也会处理。缺少年度文件时直接报错。基础公式如下：
 
 | 名称 | 公式 | 含义 |
 | --- | --- | --- |
@@ -223,7 +531,7 @@ vnpy/datafeed/
 
 ## 因子公式如何计算
 
-固定公式在配置文件顶层的 `alphas` 中定义；启用 `expression_iteration` 时，启动阶段还会自动生成候选并合并。两者统一经过表达式解析、编译和计算。例如固定公式：
+固定公式在配置文件顶层的 `alphas` 中定义。启用 `genetic_search` 时，启动阶段先搜索并冻结训练评分靠前的新候选；关闭遗传搜索、启用 `expression_iteration` 时，则生成未筛选的随机候选。两类流程均复用表达式解析、编译和计算。例如固定公式：
 
 ```json
 "alphas": [
@@ -286,12 +594,29 @@ factor = pl.col("close") / previous_close - 1
 
 这些运行时对象保存在内存中。开启 `factor_evaluation` 后，评价流程还会保存独立的完整研究因子表。主入口会创建引擎提前校验公式；回放服务会根据原始配置再创建计算引擎，因此启动时存在两次解析编译，后续可优化为复用。
 
+## 启动、调度和回放的职责
+
+`vnpy_main.py` 只负责日志初始化、配置加载和启动 `ApplicationRuntime`。运行实例选择执行分支并管理 `ModuleEngine` 生命周期；`ParquetReplay` 负责行情分批、事件投递、队列同步、预热边界和结果统计。遗传算法及其搜索结果转换继续放在 `alpha/mining`，各层通过传入的回放方法连接。
+
+```text
+vnpy_main.main
+    → ApplicationRuntime.run
+        ├─ genetic_search → mining_replay → ParquetReplay.run
+        ├─ history_batch → factor_history_batch
+        ├─ parquet_import → factor_parquet_batch_runner
+        └─ 普通回放 → ParquetReplay.run
+```
+
+作为库调用时，使用 `with ApplicationRuntime() as application: application.run(config)`；连续多轮计算复用同一个实例。回放可通过 `application.replay.run(...)` 单独调用，模块引擎可通过 `application.module_engine` 显式传给行情服务。入口模块不再提供全局引擎或原 `run_from_config()`、`run_parquet_replay()` 函数。
+
 ## 多股票 K 线的回放链路
 
 ```text
-main() → load_runtime_config() → run_from_config()
+main() → load_runtime_config() → ApplicationRuntime.run()
     ↓
-run_parquet_replay()：启动 factor 和 strategy 模块
+genetic_search 启用时：训练段进化 → 按训练评分冻结候选 → 与固定公式合并
+    ↓
+ParquetReplay.run()：启动 factor 和 strategy 模块
     ↓
 ParquetDataFeed.iter_history()：读取、筛选并按时间输出 K 线
     ↓
@@ -305,20 +630,20 @@ RealtimeAlphaService.on_bars()
     ├── calculate_latest() → 合并后的 Polars 执行计划
     └── 提取当前时点 AlphaSample，写入样本缓存
     ↓
-RealtimeFactorModule._publish_sample()
+RealtimeFactorModule._publish_sample()：遗传搜索模式只发布留出段样本，训练段仅预热
     ↓
 strategy 队列中的 FACTOR 事件
     ↓
 StrategyEngineModule.handle() → StrategyEngine.on_event() → on_factor()
 ```
 
-两个模块通过各自的队列和线程处理事件。每批投递后，回放入口等待因子及策略队列处理完成，再发送下一批，保持时间顺序并限制积压；工作线程异常会传回调用者。每个 FACTOR 事件只携带对应股票的样本和因子结果，避免不同股票的值混入策略。单根行情的 `post_bar()` 和 `on_bar()` 接口仍可使用。
+两个模块通过各自的队列和线程处理事件。每批投递后，回放入口等待因子及策略队列处理完成，再发送下一批，保持时间顺序并限制积压；工作线程异常会传回调用者。每个 FACTOR 事件只携带对应股票的样本和因子结果，避免不同股票的值混入策略。单根行情可使用 `application.replay.post_bar()` 投递，因子服务仍提供 `on_bar()` 接口。
 
 当前已验证到策略引擎接收因子事件。仓库不再预置具体策略；后续注册的策略只有启用且订阅匹配时才会执行 `strategy.on_factor()`。主入口未注册交易和订单模块，因此尚未形成信号、下单、成交的完整闭环。
 
 ## 第一阶段：表达式随机迭代
 
-直接在 IDE 中运行现有 [vnpy/vnpy_main.py](vnpy/vnpy_main.py)，无需额外入口或命令行参数。配置统一放在当前加载的 `config/config_runtime_basic_alphas.json`，顶层 `expression_iteration` 控制生成过程：
+在当前加载的配置中关闭 `genetic_search.enabled`、开启 `expression_iteration.enabled` 后，在 IDE 中运行现有 [vnpy/vnpy_main.py](vnpy/vnpy_main.py)，即可使用原有随机表达式流程。默认加载 `config/config_runtime_warm_start.json`，顶层 `expression_iteration` 控制生成过程：
 
 ```json
 "expression_iteration": {
@@ -344,10 +669,10 @@ StrategyEngineModule.handle() → StrategyEngine.on_event() → on_factor()
 ```text
 main → load_runtime_config → prepare_runtime_alphas
      → 分批生成表达式 → 校验、去重、记录 → 合并固定公式
-     → run_parquet_replay → BAR → 因子计算 → FACTOR → strategy
+     → ParquetReplay.run → BAR → 因子计算 → FACTOR → strategy
 ```
 
-生成在回放开始前完成，回放期间公式固定。导入模式复用同一组合并后的公式计算 `factors.parquet`。将 `enabled` 设为 `false` 或删除该配置段，即恢复纯固定公式流程。
+生成在回放开始前完成，回放期间公式固定。导入模式复用同一组合并后的公式计算 `factors.parquet`。同时关闭遗传搜索和表达式生成，即恢复纯固定公式流程。
 
 配置可调整 `fields`、`operators`、`constants`、`windows`、`max_depth`、`max_nodes` 和 `max_lookback`。支持现有算子别名，例如 `Ref` 和 `Mean`；第一阶段仅允许行情字段与非横截面算子。深度包括字段和窗口叶子，节点数也包括这些叶子。
 
@@ -366,7 +691,7 @@ main → load_runtime_config → prepare_runtime_alphas
 
 生成候选已参与行情计算，但不代表有效因子。固定公式保留完整性要求；候选只在值有效时加入因子样本，不会因长窗口或除零阻断固定公式。所有候选都无效且没有固定公式时不发送空样本。生成记录本身仍标记为未评价；开启 `factor_evaluation` 后另行保存本次评价记录，不修改生成历史，也不自动选择候选。
 
-表达式生成统一由 `vnpy/vnpy_main.py` 调用，参数使用运行配置中的 `expression_iteration` 段，生成结果自动进入因子计算流程。
+表达式生成由 `ApplicationRuntime.run()` 调度，参数使用运行配置中的 `expression_iteration` 段，生成结果交给 `ParquetReplay.run()` 进入因子计算流程。
 
 ## 因子预测能力评价
 
@@ -415,17 +740,98 @@ Rank IC 使用 Alphalens 的 Spearman 截面相关；先剔除股票不足、因
 
 ## 从生成因子到策略
 
-因子表达式只定义数值如何计算，不能直接决定买卖。当前 `alphas.generated.json` 保存的是未筛选候选；`factor_evaluation` 输出描述性报告，不会自动选择候选或生成交易规则。要做可复现的策略实验，先在训练段根据覆盖率、Rank IC、稳定性及因子间相关性选定少量公式，用留出段检查，再将选定的 `name/formula` 固定到 [config/config_runtime_basic_alphas.json](config/config_runtime_basic_alphas.json) 的 `alphas` 中。若依据留出结果继续调参，还需另留独立测试数据。实验固定组合时可关闭 `expression_iteration.enabled`，避免每次回放又加入新候选。
+因子表达式只定义数值如何计算，不能直接决定买卖。随机流程的 `alphas.generated.json` 保存未筛选候选；遗传流程的 `alphas.selected.json` 保存按训练评分选定并冻结的公式及方向。`factor_evaluation` 输出描述性报告，不会反向修改候选或生成交易规则。若依据留出结果继续调参，还需另留独立测试数据。实验固定组合时应同时关闭 `genetic_search.enabled` 和 `expression_iteration.enabled`。
 
 从选定因子到策略，需要明确因子方向、入场和退出条件、调仓时点、持仓数量或权重，以及交易成本。例如对 `momentum_5`，可以研究“超过阈值发出做多信号，低于退出阈值转为空仓”；阈值和持有规则须在训练数据上确定，再用未参与调整的数据检验。日线收盘后才能得到当日因子，回测成交时间应晚于该收盘时点，不能按同一根 K 线的收盘价成交。当前评价标签默认从下一交易日收盘价开始计算收益，这只是评价口径，不是已经实现的订单撮合规则。
 
-回放时，`RealtimeAlphaService` 把每只股票的因子名和值放在 `AlphaSample.features` 中，并通过 `FACTOR` 事件交给策略模块。当前仓库不预置具体策略。将来确定经过验证的交易规则后，可继承 `StrategyTemplate`，在 `on_factor()` 中读取选定因子，返回 `StrategySignal`（方向）或 `TargetPosition`（目标权重），再通过 `register_strategy_module()` 注册。每个 `FACTOR` 事件只包含一只股票；若策略要在同一时点做全股票排名，还需先收齐该时点的股票结果再调仓。
+回放时，`RealtimeAlphaService` 把每只股票的因子名和值放在 `AlphaSample.features` 中，并通过 `FACTOR` 事件交给策略模块。当前仓库不预置具体策略。将来确定经过验证的交易规则后，可继承 `StrategyTemplate`，在 `on_factor()` 中读取选定因子，返回 `StrategySignal`（方向）或 `TargetPosition`（目标权重），再通过 `ParquetReplay.register_strategy_module()` 注册。每个 `FACTOR` 事件只包含一只股票；若策略要在同一时点做全股票排名，还需先收齐该时点的股票结果再调仓。
 
 当前主入口未注册交易及订单模块。从信号到目标仓位、风控、下单、成交和计入成本的回测闭环仍需接入并验证。因子评价的 Rank IC 或分组收益不能代替策略回测收益。
 
-## 后续：表达式树与遗传搜索
+## 遗传搜索结果与行情回放
 
-随机表达式生成仍用于主入口的少量候选。遗传搜索的六个部件分别放在 `vnpy/alpha/mining/ga/` 下，`vnpy/alpha/mining/mining_evolution.py` 负责读取配置、启动搜索并在内存中返回结果：
+应用调度器 `ApplicationRuntime.run()` 调用 `vnpy/alpha/mining/mining_replay.py` 衔接搜索结果，并将 `ParquetReplay.run` 作为回放入口传入：
+
+```text
+同一份行情的训练段 → 初始种群 → 选择、交叉、变异 → 训练评分
+    → 按训练评分选出新候选 → 冻结公式和方向 → 合并固定公式
+    → 新建回放模块并预热历史 → 留出段 FACTOR 事件 → strategy
+    → 使用相同冻结公式生成训练段 / 留出段评估报告
+```
+
+默认配置的新增部分如下：
+
+```json
+"genetic_search": {
+  "enabled": true,
+  "select_top": 5,
+  "output_root": "../data/alpha_evolution",
+  "evolution": {
+    "population_size": 20,
+    "generations": 3,
+    "elite_size": 4,
+    "tournament_size": 3
+  }
+}
+```
+
+搜索空间复用 `expression_iteration.search_space`，即使随机生成的 `enabled` 为 `false` 也可进行遗传搜索。遗传搜索启用时优先使用这条流程，跳过随机候选合并；`history_batch` 和 `parquet_import` 必须关闭。训练比例统一使用 `time_split.train_fraction`，不在 `evolution` 中重复设置。
+
+候选只按训练评分排序，排除评分失败、样本不足、得分不为正及与固定公式结构重复的候选。负 Rank IC 候选的方向由训练段确定，导出时转换为 `0 - (原公式)`；固定公式保留配置中的定义。无可用新候选时明确失败，不悄悄回退到固定因子回放。最多选出 `select_top` 个新候选，回放期间公式不再变异。
+
+读取训练段行情是为了给新公式准备历史窗口。该区间不向策略发送 `FACTOR` 事件，从留出起点开始才发布；冻结候选与固定公式均要求有效值完整。回放汇总中的 `bars` 包含预热，`warmup_bars` 为训练段行数，`replay_bars` 为留出段行情行数，`factor_samples` 和 `strategy_samples` 只统计留出段发布的样本。每次运行重新创建因子和策略模块，避免复用旧公式或旧缓存。
+
+结果保存到 `data/alpha_evolution/evolution_<时间>_<唯一后缀>/`：`generation_*.json` 记录每代新候选、来源、父代和训练评分；`alphas.selected.json` 保存实际使用的固定及新公式、训练方向和时间边界；`manifest.json` 记录搜索、回放、评估的完成或失败状态。相对输出目录按配置文件目录解析。此链路验证的是候选因子进入回放及策略接收事件，订单撮合仍需连接具体策略和交易模块。
+
+## 固定结构热启动 GP
+
+主入口默认使用 `genetic_search.evolution.strategy="warm_start"`，按 [Warm Start GP 论文](https://arxiv.org/abs/2412.00896) 的单起点、固定树形方法搜索。原有 `random_gp` 策略继续可用；将已有因子混入随机种群只是种子初始化，不等于这里的结构约束搜索。
+
+可直接使用 [config/config_runtime_warm_start.json](config/config_runtime_warm_start.json)：读取与基础配置相同的行情和 6 个 `alphas`，对准入的每个种子分别运行 3 轮进化，每个种群目标为 12 个个体、保留 1 个精英。此配置将搜索深度设为 5，以容纳 `volatility_5`，关闭独立随机公式生成。搜索仅在实际调用时执行：
+
+```powershell
+# 只搜索并在内存中评价训练排名靠前的候选，打印各起点的停止原因
+python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime_warm_start.json
+
+# 主入口默认执行热启动搜索、冻结候选、回放留出段并保存报告
+python vnpy/vnpy_main.py
+```
+
+命令行未提供的种群、代数、精英数及策略读取配置；可通过 `--population`、`--generations`、`--elite-size`、`--strategy` 覆盖。热启动配置中的关键参数如下：
+
+```json
+{
+  "strategy": "warm_start",
+  "population_size": 12,
+  "generations": 3,
+  "elite_size": 1,
+  "attempts_per_generation": 2000,
+  "point_mutation_probability": 0.55,
+  "crossover_probability": 0.40
+}
+```
+
+`generations` 表示从单个种子开始的扩展轮数，不包含第 0 代种子本身；种群规模和尝试上限均按单个种子计算，多个种子会增加总计算量。第一轮只做点变异；后续轮次以配置概率执行点变异、受限交叉，剩余概率为直接复制。概率必须有限、非负且总和不超过 1。`elite_size=1` 对应论文的单精英保留，大于 1 是工程扩展。
+
+| 模块 | 热启动职责 |
+| --- | --- |
+| `ga/ga_structure.py` | `structure_signature` 保存有序连接、节点角色和算子参数签名，忽略可替换的名称与数值 |
+| `ExpressionGenerator.grow_from_template` / `PointMutator` | 从有替代值的位置选择一个，替换字段、窗口、常数或兼容算子；不生长子树 |
+| `RestrictedCrossover` | 只在同一模板两棵父树的相同路径复制子树；无变化或无合法位置时明确失败 |
+| `WarmStartEvolutionEngine` | 为每个准入种子创建独立模板、随机状态、种群和搜索记录，组织选择、精英、去重与有限退出 |
+| `FitnessEvaluator` | 复用既有训练评分、共享交易日标签和训练边界，不改变评分公式 |
+
+例如 `Mean(volume, 1)`、`Std(volume, 3)` 和 `Mean(high, 5)` 共享模板，增加 `Abs(...)` 包装层则被拒绝。模板保留字段、常数与窗口的不同节点角色；算子必须有兼容的参数个数和参数角色，当前注册表的算子均返回数值。完整公式仍使用 `tree_fingerprint` 去重。仅深度或节点数相同不能证明树形相同；同形也不能替代字段、类型、回看预算和编译校验。AST 为不可变节点，变异与交叉不修改父代。
+
+每个种子先解析、校验、训练评分，拒绝无有效样本、非有限分数等情况并记录原因；全部种子无效时明确报错，不回退到随机起点。每代只对本代去重，历史个体允许重新进入下一代；训练评分缓存仅存在于一次 `run()` 调用内，绑定同一评分器的数据、时间切分、标签和评分配置，不跨实验复用。达到尝试上限时保留已有种群与最优结果，以 `attempt_limit_reached` 提前结束，不用重复个体填满，不放开模板约束。
+
+`EvolutionResult.seed_runs` 返回各起点的模板、独立随机种子与随机状态、逐代最优分、有效/重复/无效数量、实际评分次数、缓存命中和停止原因。搜索候选汇总按完整公式去重，逐起点最优结果仍独立保留。回放的 `manifest.json` 也保存这些记录；热启动的 `generation_*.json` 文件编号是跨起点的唯一事件序号，文件内 `seed_index` 和 `generation` 表示实际起点及本地代数，`generation=0` 为种子准入事件。
+
+进化只读取训练评分；独立搜索入口在进化完成后才评价留出段，回放入口按训练评分冻结候选。固定树形时节点数复杂度惩罚在同一起点内恒定，不能用它区分这些候选。多起点搜索不自动保证低相关性，可另行使用训练因子池进行互补性分析。当前实现验证算法约束与数据隔离；尚未运行等预算的随机 GP/热启动 GP 多随机种子效果比较，也不保证样本外收益改善或全局最优。
+
+## 表达式树与遗传搜索部件
+
+遗传搜索的六个部件分别放在 `vnpy/alpha/mining/ga/` 下，`vnpy/alpha/mining/mining_evolution.py` 提供可复用搜索函数；`mining_replay.py` 将训练结果连接到主入口回放。独立命令行仍可只运行遗传搜索并在内存中返回结果：
 
 | 部件 | 职责 |
 | --- | --- |
@@ -438,15 +844,15 @@ Rank IC 使用 Alphalens 的 Spearman 截面相关；先剔除股票不足、因
 
 当前适应度以 `|平均 Rank IC| × 覆盖率` 为基础，稳定性提供有上限的加分，节点数带来小幅复杂度惩罚；有效 IC 日期不足时得分为零。这是可调整的初始评分规则，并非最终交易收益。每个新树都经过字段、深度、节点数、回看长度及编译校验，并按结构指纹去重。留出段只在进化结束后评价训练排名靠前的候选，不参与选亲。
 
-第一代先读取运行配置的 `alphas` 作为种子原型：解析表达树，按 `search_space` 的字段、算子、窗口、常数、深度、节点数和回看长度校验并去重，再用训练段评分。仅 `outcome=scored` 的种子按训练分数准入；种子多于种群容量时保留分数最高的个体，同分保持配置顺序。余下名额由同样通过校验与训练评分的随机候选补齐。`run()` 返回的 `EvolutionResult` 包含种子准入明细、候选和留出段评分。现有基础配置的 `volatility_5` 表达树深度为 5，超过 `max_depth=4`，会被记录为未准入，除非调整搜索空间。
+`random_gp` 策略的第一代先读取运行配置的 `alphas` 作为种子原型：解析表达树，按 `search_space` 的字段、算子、窗口、常数、深度、节点数和回看长度校验并去重，再用训练段评分。仅 `outcome=scored` 的种子按训练分数准入；种子多于种群容量时保留分数最高的个体，同分保持配置顺序。余下名额由同样通过校验与训练评分的随机候选补齐。`run()` 返回的 `EvolutionResult` 包含种子准入明细、候选和留出段评分。现有基础配置的 `volatility_5` 表达树深度为 5，超过 `max_depth=4`，会被记录为未准入，除非调整搜索空间。
 
-在项目目录运行下面的命令，默认用 `config_runtime_basic_alphas.json` 的 100 只股票和一季度行情，产生 11 代、每代 100 个体、保留 10 个精英，合计 1000 个**新候选**：
+在项目目录运行下面的命令，默认用 `config_runtime_basic_alphas.json` 的沪深全市场一季度行情，产生 11 代、每代 100 个体、保留 10 个精英，合计 1000 个**新候选**：
 
 ```powershell
-python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime_basic_alphas.json --population 100 --generations 11
+python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime_basic_alphas.json --population 100 --generations 11 --elite-size 10 --strategy random_gp
 ```
 
-命令行仅打印训练与留出交易日数、准入种子数、候选数和最高训练分数；遗传搜索不会创建结果目录或写入 JSON 文件。遗传进化使用同一个 `time_split.train_fraction`，训练和留出样本统计也与报告共用 `alpha_sample_diagnostics.py`。2026-10-08 框架重构后的本机试运行生成 1000 个不同结构的候选（随机 188、变异 503、交叉 309），910 个达到有效训练评分条件。当前样本仅 100 只股票、56 个交易日，留出段较短；结构去重也不等于经济含义去重，不能将训练排名视为可交易因子。
+命令行仅打印训练与留出交易日数、准入种子数、候选数和最高训练分数；遗传搜索不会创建结果目录或写入 JSON 文件。遗传进化使用同一个 `time_split.train_fraction`，训练和留出样本统计也与报告共用 `alpha_sample_diagnostics.py`。2026-10-08 框架重构后的本机试运行生成 1000 个不同结构的候选（随机 188、变异 503、交叉 309），910 个达到有效训练评分条件。该次验证样本仅 100 只股票、56 个交易日，留出段较短；结构去重也不等于经济含义去重，不能将训练排名视为可交易因子。
 
 | 操作 | 示例 |
 | --- | --- |
@@ -471,6 +877,12 @@ python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime_basi
 进化循环只使用训练集得分，留出段不反馈给交叉变异。Rank IC 等用于评价因子与未来收益的关系；相关性指标本身不等同于交易收益。独立测试集、候选间相关性去重、价格复权核实、固定因子库及交易闭环仍待实现。
 
 ## 每日更新
+
+### 2026-10-22
+
+- 整理 README 的主入口使用说明：直接运行 `vnpy/vnpy_main.py`，默认加载 `config_runtime_warm_start.json`，自动执行热启动 GP、候选冻结、留出段回放及评价。
+- 补充本机项目目录、解释器使用方式、行情及种子配置、搜索空间、随机种子来源、默认进化参数，以及输出文件和停止原因的查看方法。
+- 同步“当前状态”和代码入口表。本文根据当前配置与实际调用链编写；本次只修改文档，未重新执行业务测试或金融实验。
 
 ### 2026-10-11
 
@@ -574,7 +986,7 @@ python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime_basi
 **已完成**
 
 - 梳理当前启动入口、Parquet 行情读取、因子计算与策略事件路径。
-- 将 `config/config_runtime.json` 中的 `parquet_import.enabled` 改为 `false`，默认走行情回放。
+- 将当时的运行配置中 `parquet_import.enabled` 改为 `false`，默认走行情回放（该旧配置现已移除）。
 - 明确因子表达式通过顶层 `alphas` 配置，并梳理 `BAR → RealtimeAlphaService → AlphaEngine → FACTOR → 策略` 调用链。
 - 新增 [Alpha 自动搜索设计](docs/alpha_mining_design.md)，确定数据切分、未来收益标签、表达式生成、训练评价、交叉变异及验证筛选流程。
 - 新增 [整个项目代码框架](docs/code_framework_design.md)，规划 `alpha/research`、`alpha/mining`、`alpha/library.py` 和 `replay` 的职责与接口。
@@ -616,3 +1028,13 @@ python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime_basi
 **下一步**
 - 待处理事项。
 ```
+# 示例股票池
+
+`config/config_runtime_stock_universe.json` 提供一个包含 20 只沪市股票的固定示例股票池，名单写在 `parquet.symbols` 中，以逗号分隔。它是自选示例，并非某个指数的官方成分股；历史回放使用同一份固定名单，不反映历史成分变化。需要修改池成员时，编辑该字段，代码格式为 `SHSE.600000` 或 `SZSE.000001`，并确保 `parquet.markets` 包含相应市场。
+
+```powershell
+python -m vnpy.vnpy_main --config config/config_runtime_stock_universe.json
+```
+
+示例配置沿用基础配置的数据目录、时间区间和因子设置；运行前请确认本地 Parquet 数据可用。固定股票池用于截面计算时，缺少股票行情可能导致当日截面被跳过。
+

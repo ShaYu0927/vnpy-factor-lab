@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Mapping, Sequence
+from collections.abc import Sequence
 
 from vnpy.alpha.alpha_definition import AlphaDefinition
 from vnpy.alpha.alpha_formula import Alpha
 from vnpy.alpha.alpha_engine import AlphaEngine, AlphaSample, AlphaSampleCache
+from vnpy.alpha.alpha_pool import FrozenAlphaPool
 from vnpy.datafeed.datafeed_data_bar_cache import BarCache
 from vnpy.factor.core.core_factor_engine import FactorBatchResult, FactorValue
 
@@ -24,6 +25,8 @@ class RealtimeAlphaService:
         universe: Sequence[str] | None = None,
         alpha_engine: AlphaEngine | None = None,
         optional_names: Sequence[str] = (),
+        factor_pool: FrozenAlphaPool | None = None,
+        pool_factor_name: str = "synergy_score",
         **_legacy_options,
     ) -> None:
         """
@@ -37,11 +40,27 @@ class RealtimeAlphaService:
             universe: 固定股票池；截面计算要求股票池完整且时间同步。
             alpha_engine: 可选的外部 Alpha 引擎。
             optional_names: 可选因子名称，不参与必需历史长度的计算。
+            factor_pool: 冻结的日频协同组合，要求显式股票池及完整同步截面。
+            pool_factor_name: 组合值在 AlphaSample 和 FACTOR 事件中的因子名称。
             _legacy_options: 接收旧接口参数，当前实现不使用。
         """
         self.bar_cache = bar_cache
         self.sample_cache = sample_cache
         self.frequency = frequency
+        self.factor_pool = factor_pool
+        self.pool_factor_name = pool_factor_name
+        if factor_pool is not None:
+            if frequency != "1d":
+                raise ValueError("factor pools currently require frequency='1d'")
+            if alpha_engine is not None:
+                raise ValueError("pool service builds its own engine from frozen definitions")
+            definitions = factor_pool.merge_definitions(definitions)
+            if not isinstance(pool_factor_name, str) or not pool_factor_name.isidentifier():
+                raise ValueError("pool_factor_name must be an identifier")
+            if pool_factor_name in {item.name for item in definitions} | {"datetime", "vt_symbol"}:
+                raise ValueError("pool_factor_name conflicts with a registered factor")
+            if set(optional_names) & {item.name for item in factor_pool.alphas}:
+                raise ValueError("pool member factors cannot be optional")
         self.definitions = tuple(definitions)
 
         # 优先使用外部引擎，否则根据传入的因子定义创建引擎。
@@ -66,6 +85,17 @@ class RealtimeAlphaService:
         # 股票池去重并保留原始顺序，集合用于快速判断股票是否属于池内。
         self.universe = tuple(dict.fromkeys(universe or ()))
         self._universe_set = frozenset(self.universe)
+        if factor_pool is not None:
+            if len(self.universe) < factor_pool.min_assets:
+                raise ValueError("factor pool requires an explicit universe with enough stocks")
+            self.required_min_bars = max(self.required_min_bars, factor_pool.warmup_bars)
+            if bar_cache.maxlen < self.required_min_bars:
+                raise ValueError("bar cache is smaller than the pool warmup requirement")
+        self.requires_cross_section = self.alpha_engine.requires_cross_section or factor_pool is not None
+        self._pool_at: datetime | None = None
+        self._pool_done = False
+        self.pool_counts: dict[str, int] = {}
+        self.pool_status: dict = {}
 
         # 保存最近一次 on_bars 调用生成的两种结果表示。
         self.latest_batch_result = FactorBatchResult()
@@ -127,12 +157,23 @@ class RealtimeAlphaService:
         symbols = tuple(bar.symbol for bar in bars)
         if len(set(symbols)) != len(symbols):
             raise ValueError("a bar batch must contain unique symbols")
+        if self.factor_pool is not None:
+            if self._pool_at is not None:
+                if at < self._pool_at:
+                    raise ValueError("out-of-order pool timestamp")
+                if at == self._pool_at and self._pool_done:
+                    raise ValueError("pool timestamp has already been completed")
+                if at > self._pool_at:
+                    self.finish_timestamp(self._pool_at)
+            self._pool_at, self._pool_done = at, False
 
         # 先校验全部 Bar，再统一更新缓存。
         for bar in bars:
             # 输入未提供周期时，补上服务配置的默认周期。
             if not getattr(bar, "frequency", None):
                 bar.frequency = self.frequency
+            if self.factor_pool is not None and bar.frequency != self.frequency:
+                raise ValueError("pool bar frequency does not match the configured frequency")
 
             # 拒绝早于缓存最新时间的行情；同时间戳行情不在此处拒绝。
             previous = self.bar_cache.get_last_bar(
@@ -147,7 +188,7 @@ class RealtimeAlphaService:
 
         # 时序因子只收集本批次股票。
         # 截面因子则收集完整股票池，供排名等跨股票运算使用。
-        if self.alpha_engine.requires_cross_section:
+        if self.requires_cross_section:
             symbols = self.universe or tuple(self.bar_cache.symbols())
 
         # 为每只股票读取引擎要求的最近若干根历史 Bar。
@@ -155,10 +196,29 @@ class RealtimeAlphaService:
             symbol: self.bar_cache.get_bars(
                 symbol=symbol,
                 frequency=self.frequency,
-                count=self.alpha_engine.min_bars,
+                count=max(self.alpha_engine.min_bars, self.required_min_bars),
             )
             for symbol in symbols
         }
+
+        if self.factor_pool is not None:
+            # No standardization or publication until every configured stock is
+            # current. Stale cached bars never stand in for a missing member.
+            if any(not history or _bar_datetime(history[-1]) != at for history in bars_by_symbol.values()):
+                return []
+            self._pool_done = True
+            if any(len(history) < self.required_min_bars for history in bars_by_symbol.values()):
+                self._record_pool_status("warmup", at)
+                return []
+            if at.date() < self.factor_pool.train_end:
+                self._record_pool_status("training_history", at)
+                return []
+            if self.alpha_engine.requires_cross_section:
+                calendars = {tuple(_bar_datetime(bar) for bar in history[-self.alpha_engine.min_bars:])
+                             for history in bars_by_symbol.values()}
+                if len(calendars) != 1:
+                    self._record_pool_status("invalid_cross_section", at, "cross-sectional formula histories are not aligned")
+                    return []
 
         # 剔除历史不足以计算必需因子的股票。
         bars_by_symbol = {
@@ -169,7 +229,7 @@ class RealtimeAlphaService:
         if not bars_by_symbol:
             return []
 
-        if self.alpha_engine.requires_cross_section:
+        if self.requires_cross_section:
             # 截面计算必须显式配置股票池，且所有股票历史数量达标。
             if not self.universe or len(bars_by_symbol) != len(self.universe):
                 return []
@@ -191,6 +251,16 @@ class RealtimeAlphaService:
             at=at,
             optional_names=self.optional_names,
         )
+        if self.factor_pool is not None:
+            if {sample.symbol for sample in samples} != self._universe_set:
+                self._record_pool_status("invalid_cross_section", at, "missing or nonfinite required factor values")
+                return []
+            try:
+                samples = self.factor_pool.combine(samples, self.pool_factor_name)
+            except ValueError as exc:
+                self._record_pool_status("invalid_cross_section", at, str(exc))
+                return []
+            self._record_pool_status("published", at)
 
         # 同时保留 Alpha 样本和旧 Factor 接口需要的结果格式。
         self.latest_batch_result = _to_factor_result(samples)
@@ -201,6 +271,20 @@ class RealtimeAlphaService:
             self.sample_cache.add(sample)
 
         return samples
+
+    def _record_pool_status(self, status: str, at: datetime, reason: str = "") -> None:
+        self.pool_counts[status] = self.pool_counts.get(status, 0) + 1
+        self.pool_status = {"status": status, "at": at.isoformat(), "reason": reason}
+
+    def finish_timestamp(self, at: datetime) -> None:
+        """Close a replay/live snapshot and record any missing current bars."""
+        if self.factor_pool is None or self._pool_at != at or self._pool_done:
+            return
+        missing = [symbol for symbol in self.universe if (
+            (bar := self.bar_cache.get_last_bar(symbol, self.frequency)) is None or _bar_datetime(bar) != at
+        )]
+        self._pool_done = True
+        self._record_pool_status("incomplete_cross_section", at, f"missing current bars: {', '.join(missing)}")
 
     def calculate_latest_cross_section(
         self,
@@ -221,8 +305,11 @@ class RealtimeAlphaService:
         说明:
             此入口不执行 on_bars 中的股票池完整性和时间同步检查，
             也不更新 latest_samples、latest_batch_result 或样本缓存。
+            启用协同池时禁止此入口，须通过 on_bars 计算完整同步截面。
         """
         # count 为 None 或 0 时，使用引擎默认历史数量。
+        if self.factor_pool is not None:
+            raise ValueError("pool calculation requires synchronized on_bars, not an unchecked cache query")
         required = count or self.alpha_engine.min_bars
 
         # 读取指定股票、指定周期的缓存历史。
@@ -252,6 +339,8 @@ class RealtimeAlphaService:
 
         供离线调用方使用，不读取或更新实时缓存。
         """
+        if self.factor_pool is not None:
+            raise ValueError("pool calculation requires synchronized on_bars")
         return self.alpha_engine.calculate(frame)
 
 

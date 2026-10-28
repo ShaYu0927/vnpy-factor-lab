@@ -2,6 +2,7 @@ from vnpy.datafeed.datafeed_data_bar_cache import BarCache
 from vnpy.alpha.alpha_definition import AlphaDefinition
 from vnpy.alpha.alpha_formula import Alpha
 from vnpy.alpha.alpha_engine import AlphaEngine, AlphaSampleCache
+from vnpy.alpha.alpha_pool import FrozenAlphaPool
 from vnpy.event.event_base_module import BaseModule, make_module_entry
 from vnpy.event.event_event import EngineEvent, EventType
 from vnpy.factor.factor_realtime_service import RealtimeAlphaService
@@ -19,20 +20,41 @@ class RealtimeFactorModule(BaseModule):
             return
 
         service = self.factor_service
+        flush_at = event.get("flush_at")
+        if flush_at is not None:
+            service.finish_timestamp(flush_at)
+            self._record_pool_state(service)
+            return
         bars = event.get("bars")
         if bars is None:
             service.on_bar(event.get("bar"))
             bars = [event.get("bar")]
         else:
             service.on_bars(bars)
+        self._record_pool_state(service)
         self.set_state("processed_bars", self.get_state("processed_bars", 0) + len(bars))
         self.set_state("calculation_batches", self.get_state("calculation_batches", 0) + 1)
         values_by_symbol = {}
         for value in service.latest_batch_result.values:
             values_by_symbol.setdefault(value.symbol, []).append(value)
         for sample in service.latest_samples:
+            publish_from = self.get_config("publish_from")
+            if publish_from is not None and sample.datetime < publish_from:
+                self.set_state("warmup_samples", self.get_state("warmup_samples", 0) + 1)
+                continue
             result = FactorBatchResult(values=values_by_symbol.get(sample.symbol, []))
             self._publish_sample(event, sample, result)
+
+    def _record_pool_state(self, service: RealtimeAlphaService) -> None:
+        if service.factor_pool is None:
+            return
+        self.set_state("pool_counts", dict(service.pool_counts))
+        previous = self.get_state("pool_status")
+        self.set_state("pool_status", dict(service.pool_status))
+        if previous != service.pool_status and service.pool_status.get("status") in {
+            "incomplete_cross_section", "invalid_cross_section",
+        }:
+            logger.warning("factor pool skipped cross section: %s", service.pool_status)
 
     def _publish_sample(self, event, sample, result) -> None:
         self.set_state("sample_count", self.get_state("sample_count", 0) + 1)
@@ -57,6 +79,8 @@ class RealtimeFactorModule(BaseModule):
             "factor_result": result,
             "bar_event_id": event.event_id,
         }
+        if self.factor_service.factor_pool is not None:
+            data["factor_pool"] = self.factor_service.factor_pool.metadata(self.factor_service.pool_factor_name)
         for target in self.event_targets:
             posted = self.post(
                 target=target,
@@ -96,19 +120,28 @@ class RealtimeFactorModule(BaseModule):
             Alpha(**item) if "formula" in item else AlphaDefinition(**item)
             for item in raw_definitions
         )
+        pool = self.get_config("factor_pool")
+        if pool is not None:
+            if not isinstance(pool, FrozenAlphaPool):
+                raise TypeError("factor_pool must be a validated FrozenAlphaPool")
+            definitions = pool.merge_definitions(definitions)
         alpha_engine = AlphaEngine(definitions)
         # History for formula evaluation and history for strategies have different needs.
-        bar_cache = BarCache(maxlen=max(alpha_engine.min_bars, int(self.get_config("bar_maxlen", 0))))
+        bar_cache = BarCache(maxlen=max(
+            alpha_engine.min_bars, pool.warmup_bars if pool else 1, int(self.get_config("bar_maxlen", 0)),
+        ))
         sample_cache = AlphaSampleCache(maxlen=int(self.get_config("sample_maxlen", self.get_config("maxlen", 1000))))
         universe = self.get_config("universe")
         service = RealtimeAlphaService(
             bar_cache=bar_cache,
             sample_cache=sample_cache,
             definitions=definitions,
-            alpha_engine=alpha_engine,
+            alpha_engine=None if pool else alpha_engine,
             universe=universe,
             frequency=frequency,
             optional_names=self.get_config("optional_alphas", ()),
+            factor_pool=pool,
+            pool_factor_name=self.get_config("pool_factor_name", "synergy_score"),
         )
 
         self.set_object("bar_cache", bar_cache)

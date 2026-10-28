@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Sequence
+from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
@@ -60,6 +60,7 @@ class AlphaDatasetBuilder:
         prices: pl.DataFrame,
         *,
         feature_names: Sequence[str] | None = None,
+        include_label_dates: bool = False,
     ) -> pl.DataFrame:
         """
         构建包含因子值和未来收益标签的研究数据集
@@ -75,7 +76,7 @@ class AlphaDatasetBuilder:
         Raises:
             ValueError: 输入缺少必要字段、存在重复主键或没有因子列。
         """
-        
+
         keys = ["datetime", "vt_symbol"]
         self._validate_frame(features, keys, "features")
         self._validate_frame(prices, [*keys, "close"], "prices")
@@ -87,19 +88,34 @@ class AlphaDatasetBuilder:
         if missing:
             raise ValueError(f"features are missing columns: {', '.join(sorted(missing))}")
 
-        price_labels = (
-            prices.select([*keys, "close"])
-            .sort(["vt_symbol", "datetime"])
-            .with_columns(
-                pl.col("close").shift(-self.entry_offset).over("vt_symbol").alias("_entry"),
-                pl.col("close")
-                .shift(-(self.entry_offset + self.horizon))
-                .over("vt_symbol")
-                .alias("_exit"),
-            )
-            .with_columns((pl.col("_exit") / pl.col("_entry") - 1.0).alias("label"))
-            .select([*keys, "label"])
+        # Shift the shared calendar, never a stock's sparse observation rows.
+        # A missing endpoint must stay missing rather than move to its next bar.
+        calendar = prices.select("datetime").unique().sort("datetime")
+        calendar = calendar.with_columns(
+            pl.col("datetime").shift(-self.entry_offset).alias("_label_entry_datetime"),
+            pl.col("datetime").shift(-(self.entry_offset + self.horizon))
+            .alias("_label_end_datetime"),
         )
+        usable = pl.col("close").is_finite() & (pl.col("close") > 0)
+        if "volume" in prices.columns:
+            usable &= pl.col("volume").is_finite() & (pl.col("volume") > 0)
+        endpoints = prices.with_columns(
+            pl.when(usable).then(pl.col("close")).otherwise(None).alias("close")
+        ).select(*keys, "close")
+        price_labels = prices.select(keys).join(calendar, on="datetime", how="left")
+        for date_column, value_column in (
+            ("_label_entry_datetime", "_entry"), ("_label_end_datetime", "_exit"),
+        ):
+            price_labels = price_labels.join(
+                endpoints.rename({"datetime": date_column, "close": value_column}),
+                on=[date_column, "vt_symbol"], how="left",
+            )
+        columns = [*keys, "label"]
+        if include_label_dates:
+            columns += ["_label_entry_datetime", "_label_end_datetime"]
+        price_labels = price_labels.with_columns(
+            (pl.col("_exit") / pl.col("_entry") - 1.0).alias("label")
+        ).select(columns)
         return (
             features.select([*keys, *names])
             .join(price_labels, on=keys, how="inner")
@@ -153,7 +169,7 @@ class AlphaAnalyzer:
         dataset: pl.DataFrame,
         feature_names: Sequence[str] | None = None,
     ) -> AlphaAnalysisReport:
-        
+
         """
         评价数据集中的一个或多个Alpha因子。
 

@@ -5,8 +5,9 @@ import polars as pl
 import lightgbm as lgb
 import matplotlib.pyplot as plt
 
-from vnpy.alpha.dataset import AlphaDataset, Segment
-from vnpy.alpha.model import AlphaModel
+from vnpy.alpha.dataset.dataset_template import AlphaDataset
+from vnpy.alpha.dataset.dataset_utility import Segment
+from vnpy.alpha.model.model_template import AlphaModel
 
 
 class LgbModel(AlphaModel):

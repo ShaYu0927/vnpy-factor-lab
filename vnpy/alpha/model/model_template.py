@@ -3,7 +3,8 @@ from typing import Any
 
 import numpy as np
 
-from vnpy.alpha.dataset import AlphaDataset, Segment
+from vnpy.alpha.dataset.dataset_template import AlphaDataset
+from vnpy.alpha.dataset.dataset_utility import Segment
 
 from .model_reweighter import Reweighter
 from .model_serializable import Serializable

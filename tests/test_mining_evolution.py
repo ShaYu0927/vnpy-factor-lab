@@ -6,12 +6,16 @@ from random import Random
 import polars as pl
 import pytest
 
-from vnpy.alpha.expression import ConstantNode, ExpressionAnalyzer, FieldNode, OperatorNode, WindowNode
+from vnpy.alpha.expression.expression_node import ConstantNode, FieldNode, OperatorNode, WindowNode
+from vnpy.alpha.expression.expression_analyzer import ExpressionAnalyzer
 from vnpy.alpha.mining.mining_config import SearchSpace
-from vnpy.alpha.mining.ga import (
-    Crossover, EvolutionConfig, EvolutionEngine, Fitness, FitnessEvaluator,
-    Individual, Mutator, Population, Selector,
-)
+from vnpy.alpha.mining.ga.ga_crossover import Crossover
+from vnpy.alpha.mining.ga.ga_config import EvolutionConfig
+from vnpy.alpha.mining.ga.ga_engine import EvolutionEngine
+from vnpy.alpha.mining.ga.ga_population import Fitness, Individual, Population
+from vnpy.alpha.mining.ga.ga_fitness import FitnessEvaluator
+from vnpy.alpha.mining.ga.ga_mutator import Mutator
+from vnpy.alpha.mining.ga.ga_selector import Selector
 from vnpy.alpha.mining.ga.ga_fitness import _labels
 from vnpy.alpha.mining.mining_schema import Candidate
 

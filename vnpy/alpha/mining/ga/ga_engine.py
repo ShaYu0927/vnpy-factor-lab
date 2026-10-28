@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from random import Random
 
 from vnpy.alpha.alpha_formula import Alpha
-from vnpy.alpha.expression import ConstantNode, Node, OperatorNode, WindowNode
+from vnpy.alpha.expression.expression_node import Node
 from vnpy.alpha.mining.mining_config import SearchSpace
 from vnpy.alpha.mining.mining_generator import ExpressionGenerator
 from vnpy.alpha.mining.mining_schema import Candidate, tree_fingerprint
@@ -59,23 +59,7 @@ class EvolutionEngine:
 
     def _validate_tree(self, tree: Node):
         """Apply the same configured search-space limits to seeds and generated trees."""
-        if tree.depth > self.space.max_depth:
-            raise ValueError(f"depth {tree.depth} exceeds max_depth {self.space.max_depth}")
-        node_list = list(tree.walk())
-        if len(node_list) > self.space.max_nodes:
-            raise ValueError(f"node count {len(node_list)} exceeds max_nodes {self.space.max_nodes}")
-        for node in node_list:
-            if isinstance(node, OperatorNode) and node.name not in self.space.operators:
-                raise ValueError(f"operator {node.name!r} is outside search_space.operators")
-            if isinstance(node, WindowNode) and node.value not in self.space.windows:
-                raise ValueError(f"window {node.value} is outside search_space.windows")
-            if isinstance(node, ConstantNode) and node.value not in self.space.constants:
-                raise ValueError(f"constant {node.value} is outside search_space.constants")
-        analysis = self.generator.analyzer.analyze(tree, set(self.space.fields))
-        if analysis.lookback > self.space.max_lookback:
-            raise ValueError(f"lookback {analysis.lookback} exceeds max_lookback {self.space.max_lookback}")
-        self.generator.compiler.compile(tree, available_fields=set(self.space.fields))
-        return analysis
+        return self.generator.validate_tree(tree)
 
     def _accept(self, tree: Node, generation: int, origin: str,
                 parents: tuple[str, ...] = (), *, seed_name: str | None = None,

@@ -79,7 +79,7 @@ class DefaultModelTrainingService(ModelTrainingService):
         if request.signal_output:
             self._write_signals(result.predictions, request.signal_output)
         return ModelTrainingResult(
-            training_samples=result.split.train.height + result.split.valid.height,
+            training_samples=result.split.train.height,
             test_samples=result.split.test.height,
             mse=result.metrics.mse,
             r2=result.metrics.r2,

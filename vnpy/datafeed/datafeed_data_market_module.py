@@ -2,15 +2,11 @@
 
 import csv
 from concurrent.futures import Future, TimeoutError as FutureTimeoutError
-from contextlib import nullcontext
 from math import isfinite
 from pathlib import Path
-import sys
 from threading import RLock
 
-import polars as pl
-
-from vnpy.common.common_logger import get_logger
+from vnpy.common.common_logger import get_logger, log_table, print_table
 from vnpy.config.config_runtime_config import ParquetConfig
 from vnpy.event.event_base_module import BaseModule, make_module_entry
 from vnpy.event.event_engine import ModuleEngine
@@ -22,6 +18,16 @@ MARKET_MODULE = "market"
 DEFAULT_REQUEST_TIMEOUT = 300.0
 MARKET_PREVIEW_ROWS = 5
 _REGISTRATION_LOCK = RLock()
+
+
+def _market_table_title(snapshot) -> str:
+    frame = snapshot.frame
+    return (
+        f"全局行情表 | symbols={frame['vt_symbol'].n_unique():,} | "
+        f"memory={frame.estimated_size('mb'):.2f} MiB\n"
+        f"snapshot={snapshot.snapshot_id}\n"
+        f"period={frame['datetime'].min()} ~ {frame['datetime'].max()}"
+    )
 
 
 class MarketDataModule(BaseModule):
@@ -51,13 +57,9 @@ class MarketDataModule(BaseModule):
             self.set_state("load_count", self.get_state("load_count", 0) + int(not result.reused))
             self.set_state("reuse_count", self.get_state("reuse_count", 0) + int(result.reused))
             if not result.reused:
-                frame = result.snapshot.frame
-                with pl.Config(tbl_cols=-1, tbl_width_chars=180, fmt_str_lengths=28):
-                    preview = str(frame.head(MARKET_PREVIEW_ROWS))
-                get_logger("market").info(
-                    "[market/table] snapshot=%s rows=%d columns=%d; first %d rows (sorted by symbol/time):\n%s",
-                    result.snapshot.snapshot_id, frame.height, frame.width,
-                    min(frame.height, MARKET_PREVIEW_ROWS), preview,
+                log_table(
+                    result.snapshot.frame, title=_market_table_title(result.snapshot),
+                    logger=get_logger("market"), max_rows=MARKET_PREVIEW_ROWS,
                 )
             reply.set_result(result)
         except Exception as exc:
@@ -128,21 +130,24 @@ def clear_market_data(engine: ModuleEngine, *, timeout: float = DEFAULT_REQUEST_
     _request(engine, EventType.MARKET_CLEAR_REQUEST, timeout=timeout)
 
 
-def print_market_table(engine: ModuleEngine, *, output_path: str | Path | None = None) -> int:
-    """逐行打印当前全局行情快照的全部列和全部行；可写入 TSV 文件。
+def print_market_table(engine: ModuleEngine, *, output_path: str | Path | None = None,
+                       max_rows: int | None = None, page_size: int = 100) -> int:
+    """分页打印全局行情表，max_rows=None 输出全部行；文件始终完整导出 TSV。
 
     保留本次快照引用，刷新或清空不会让打印过程切换到另一版行情。
-    不依赖 Polars 的表格显示设置，因此不会省略中间行或列。
+    终端返回实际展示行数，文件导出返回总行数；所有列保持完整。
     """
-    frame = get_market_store(engine).snapshot().frame
-    target = Path(output_path).expanduser() if output_path is not None else None
-    if target is not None:
-        target.parent.mkdir(parents=True, exist_ok=True)
-    destination = target.open("w", encoding="utf-8", newline="") if target is not None else nullcontext(sys.stdout)
-    with destination as stream:
+    snapshot = get_market_store(engine).snapshot()
+    frame = snapshot.frame
+    if output_path is None:
+        return print_table(frame, title=_market_table_title(snapshot), max_rows=max_rows, page_size=page_size)
+    target = Path(output_path).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream, dialect="excel-tab", lineterminator="\n")
         writer.writerow(frame.columns)
         writer.writerows(frame.iter_rows())
+    get_logger("market").info("行情表已导出 | rows=%s | path=%s", f"{frame.height:,}", target.resolve())
     return frame.height
 
 

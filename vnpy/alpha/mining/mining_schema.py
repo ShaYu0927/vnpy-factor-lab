@@ -7,7 +7,13 @@ from hashlib import sha256
 import json
 
 from vnpy.alpha.alpha_formula import Alpha
-from vnpy.alpha.expression import ConstantNode, FieldNode, Node, OperatorNode, WindowNode
+from vnpy.alpha.expression.expression_node import (
+    ConstantNode,
+    FieldNode,
+    Node,
+    OperatorNode,
+    WindowNode,
+)
 
 
 def serialize_tree(tree: Node) -> list:

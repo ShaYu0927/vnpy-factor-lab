@@ -54,7 +54,8 @@ def __getattr__(name: str) -> Any:
             "AlphaSampleCache": AlphaSampleCache,
         }
     elif name in {"AlphaDataset", "Segment", "to_datetime"}:
-        from .dataset import AlphaDataset, Segment, to_datetime
+        from vnpy.alpha.dataset.dataset_template import AlphaDataset
+        from vnpy.alpha.dataset.dataset_utility import Segment, to_datetime
 
         values = {
             "AlphaDataset": AlphaDataset,
@@ -68,13 +69,8 @@ def __getattr__(name: str) -> Any:
         "Reweighter",
         "ColumnReweighter",
     }:
-        from .model import (
-            AlphaModel,
-            BaseModel,
-            ColumnReweighter,
-            FineTunableAlphaModel,
-            Reweighter,
-        )
+        from vnpy.alpha.model.model_template import AlphaModel, BaseModel, FineTunableAlphaModel
+        from vnpy.alpha.model.model_reweighter import ColumnReweighter, Reweighter
 
         values = {
             "AlphaModel": AlphaModel,
@@ -84,7 +80,8 @@ def __getattr__(name: str) -> Any:
             "ColumnReweighter": ColumnReweighter,
         }
     elif name in {"AlphaStrategy", "BacktestingEngine"}:
-        from .strategy import AlphaStrategy, BacktestingEngine
+        from vnpy.alpha.strategy.strategy_template import AlphaStrategy
+        from vnpy.alpha.strategy.strategy_backtesting import BacktestingEngine
 
         values = {
             "AlphaStrategy": AlphaStrategy,

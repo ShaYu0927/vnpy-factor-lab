@@ -5,6 +5,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+import polars as pl
+
+from vnpy.alpha.dataset.dataset_utility import Segment
 from vnpy.alpha.model.model_template import AlphaModel
 
 from .modeling_preprocessing import StandardFeaturePipeline
@@ -20,6 +24,39 @@ class ModelArtifact:
     label_horizon: int
     metadata: dict[str, Any] = field(default_factory=dict)
 
+    def predict_frame(self, factors: pl.DataFrame) -> pl.DataFrame:
+        """Predict through AlphaModel, including Torch/LightGBM/custom models."""
+        from .modeling_dataset import FrameDataset
+        from vnpy.alpha.alpha_domain import FactorFrame
+
+        frame = FactorFrame(
+            factors.select("datetime", "vt_symbol", *self.feature_names)
+        ).frame
+        if frame.filter(
+            ~pl.all_horizontal(
+                [pl.col(name).is_finite() for name in self.feature_names]
+            )
+        ).height:
+            raise ValueError("inference features must be finite")
+        if any(frame[name].null_count() for name in self.feature_names):
+            raise ValueError("inference features must not be null")
+        if frame.is_empty():
+            return frame.select("datetime", "vt_symbol").with_columns(
+                pl.lit(None, dtype=pl.Float64).alias("prediction")
+            )
+        frame = self.preprocessor.transform(frame).with_columns(
+            pl.lit(None, dtype=pl.Float64).alias("label")
+        )
+        dataset = FrameDataset(frame.head(0), frame.head(0), frame)
+        values = np.asarray(self.model.predict(dataset, Segment.TEST), dtype=float)
+        if values.shape != (frame.height,) or not np.isfinite(values).all():
+            raise ValueError(
+                "model must return one finite prediction per row in date/symbol order"
+            )
+        return frame.select("datetime", "vt_symbol").with_columns(
+            pl.Series("prediction", values)
+        )
+
     def save(self, path: str | Path) -> None:
         output = Path(path).expanduser().resolve()
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -33,4 +70,3 @@ class ModelArtifact:
         if not isinstance(artifact, cls):
             raise TypeError("model file does not contain a ModelArtifact")
         return artifact
-

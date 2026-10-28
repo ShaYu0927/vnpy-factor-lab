@@ -14,7 +14,8 @@ from .dataset.dataset_utility import calculate_by_expression
 from .alpha_definition import AlphaDefinition
 from .alpha_formula import Alpha
 from .alpha_domain import FactorFrame, MarketFrame
-from .expression import PolarsCompiler, PolarsExecutor
+from vnpy.alpha.expression.expression_polars_compiler import PolarsCompiler
+from vnpy.alpha.expression.expression_executor import PolarsExecutor
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,10 +185,9 @@ class AlphaEngine:
             raise TypeError("market must be a MarketFrame")
         return FactorFrame(self._calculate_normalized(market.frame))
 
-    def calculate_parallel(
-        self, frame: pl.DataFrame, *, workers: int = 1
-    ) -> pl.DataFrame:
-        """Run formula groups concurrently against the same complete market table.
+    def calculate_parallel(self, frame: pl.DataFrame, *, workers: int = 1) -> pl.DataFrame:
+        """
+        Run formula groups concurrently against the same complete market table.
 
         Each group retains all dates and symbols, including for nested time-series
         and cross-sectional expressions. Threads share columnar input buffers;
@@ -379,12 +379,11 @@ class AlphaEngine:
     和交易信号生成模块。
 
     Args:
-        samples: 已经计算完成的因子快照。
+        samples: 已经计算完成的因子快照
 
     Returns:
-        FactorObservation 列表。
+        FactorObservation 列表
     """
-
     def to_observations(self, samples: Sequence[AlphaSample]):
         from .modeling.modeling_schema import FactorObservation
 

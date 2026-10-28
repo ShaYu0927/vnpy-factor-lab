@@ -4,11 +4,28 @@ from __future__ import annotations
 
 from random import Random
 
-from vnpy.alpha.expression import ConstantNode, FieldNode, Node, OperatorNode, WindowNode
+from vnpy.alpha.expression.expression_node import (
+    ConstantNode,
+    FieldNode,
+    Node,
+    OperatorNode,
+    WindowNode,
+)
 from vnpy.alpha.mining.mining_config import SearchSpace
 from vnpy.alpha.mining.mining_generator import ExpressionGenerator
 
 from .ga_tree import _field_dependent, _nodes, _replace
+
+
+class PointMutator:
+    """Mutate one compatible node, preserving the parent's complete template."""
+
+    def __init__(self, space: SearchSpace, random: Random) -> None:
+        self.generator = ExpressionGenerator(space)
+        self.generator.random = random
+
+    def mutate(self, tree: Node) -> Node | None:
+        return self.generator.grow_from_template(tree)
 
 
 class Mutator:
@@ -113,7 +130,7 @@ class Mutator:
                 # 统计被替换子树的节点数。
                 subtree_size = 0
 
-                for child in node.walk():
+                for _child in node.walk():
                     subtree_size += 1
 
                 # 原树移除旧子树后，还剩多少节点。

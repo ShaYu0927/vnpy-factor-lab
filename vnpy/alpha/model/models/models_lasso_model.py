@@ -2,12 +2,10 @@ import numpy as np
 import polars as pl
 from sklearn.linear_model import Lasso      # type: ignore
 
-from vnpy.alpha import (
-    AlphaDataset,
-    AlphaModel,
-    Segment,
-    logger
-)
+from vnpy.alpha.dataset.dataset_template import AlphaDataset
+from vnpy.alpha.model.model_template import AlphaModel
+from vnpy.alpha.dataset.dataset_utility import Segment
+from vnpy.alpha.alpha_logger import logger
 
 
 class LassoModel(AlphaModel):
@@ -48,10 +46,7 @@ class LassoModel(AlphaModel):
         """
         # Get training data
         df_train: pl.DataFrame = dataset.fetch_learn(Segment.TRAIN)
-        df_valid: pl.DataFrame = dataset.fetch_learn(Segment.VALID)
-
-        # Merge data, remove duplicates and sort
-        df_train = pl.concat([df_train, df_valid])
+        # Validation is reserved for selection, not coefficient fitting.
         df_train = df_train.unique(subset=["datetime", "vt_symbol"])
         df_train = df_train.sort(["datetime", "vt_symbol"])
 

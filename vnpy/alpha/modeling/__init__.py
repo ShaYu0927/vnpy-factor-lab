@@ -8,6 +8,8 @@ from .modeling_alpha_analysis import (
 from .modeling_artifact import ModelArtifact
 from .modeling_dataset import ChronologicalSplitter, DatasetSplit, ForwardReturnDatasetBuilder, FrameDataset
 from .modeling_evaluation import RegressionEvaluator
+from .modeling_evaluation import PredictionEvaluation, evaluate_predictions
+from .modeling_backtesting import RankingBacktestConfig, RankingBacktestResult, backtest_ranking
 from .modeling_factor_selection import (
     AlphaFactorSelector,
     AlphalensFactorSelector,
@@ -51,4 +53,9 @@ __all__ = [
     "RegressionMetrics",
     "StandardFeaturePipeline",
     "TrainingResult",
+    "PredictionEvaluation",
+    "evaluate_predictions",
+    "RankingBacktestConfig",
+    "RankingBacktestResult",
+    "backtest_ranking",
 ]

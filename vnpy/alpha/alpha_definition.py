@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .expression import Node
+    from vnpy.alpha.expression.expression_node import Node
 
 # Alpha公式允许调用的算子白名单。
 #
@@ -101,7 +101,8 @@ class AlphaDefinition:
         推荐优先使用该方法创建AlphaDefinition,因为lookback会根据
         表达树自动推导，不需要调用方手动填写。
         """
-        from .expression import ExpressionAnalyzer, compile_expression
+        from vnpy.alpha.expression.expression_analyzer import ExpressionAnalyzer
+        from vnpy.alpha.expression.expression_compiler import compile_expression
 
         analysis = ExpressionAnalyzer().analyze(tree, available_fields)
         return cls(

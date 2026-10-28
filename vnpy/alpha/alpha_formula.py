@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .expression import ExpressionParser, Node
+from vnpy.alpha.expression.expression_parser import ExpressionParser
+from vnpy.alpha.expression.expression_node import Node
 
 
 @dataclass(frozen=True, slots=True)

@@ -10,9 +10,10 @@ import numpy as np
 import polars as pl
 from tqdm import tqdm
 
-from vnpy.trader.constant import Direction, Offset, Interval, Status
-from vnpy.trader.object import OrderData, TradeData, BarData
-from vnpy.trader.utility import round_to, extract_vt_symbol
+from vnpy.alpha.alpha_trading import (
+    BarData, Direction, Interval, Offset, OrderData, Status, TradeData,
+    extract_vt_symbol, round_to,
+)
 
 from ..alpha_logger import logger
 from .strategy_template import AlphaStrategy
