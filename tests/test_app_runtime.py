@@ -36,15 +36,26 @@ def config(tmp_path):
 
 
 def test_batch_dispatch_reuses_snapshot_and_shutdown_releases_it(config, monkeypatch):
+    from pathlib import Path
+    from vnpy.alpha.alpha_engine import AlphaEngine
+
     config.raw["history_batch"] = {"enabled": True, "output_root": "batch"}
     calls = []
+    calculated = []
     original = ParquetDataFeed.load_frame
+    original_calculate = AlphaEngine.calculate_parallel
 
     def load(self, **kwargs):
         calls.append(self.root)
         return original(self, **kwargs)
 
     monkeypatch.setattr(ParquetDataFeed, "load_frame", load)
+    def calculate(self, frame, **kwargs):
+        result = original_calculate(self, frame, **kwargs)
+        calculated.append(result)
+        return result
+
+    monkeypatch.setattr(AlphaEngine, "calculate_parallel", calculate)
     with ApplicationRuntime() as application:
         first = application.run(config)
         store = get_market_store(application.module_engine)
@@ -54,10 +65,12 @@ def test_batch_dispatch_reuses_snapshot_and_shutdown_releases_it(config, monkeyp
         assert second["market_reused"]
         assert first["market_snapshot_id"] == second["market_snapshot_id"]
         assert len(calls) == 1
-        factors = pl.read_parquet(second["factors_path"])
+        factors = calculated[-1]
         assert factors.height == 6
         assert set(factors.columns) == {"datetime", "vt_symbol", "double"}
         assert factors["double"].min() == 30
+        assert not list(Path(second["output"]).glob("*.parquet"))
+        assert "factors_path" not in second
         assert store.snapshot().frame.height == 6
 
         # A separate application must not inherit this application's snapshot.

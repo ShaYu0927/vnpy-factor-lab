@@ -5,6 +5,11 @@ import csv
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
+import polars as pl
+
+from vnpy.alpha.model.model_factory import create_model
+from .modeling_backtesting import RankingBacktestConfig
+from .modeling_dataset import ChronologicalSplitter
 
 from .modeling_schema import FactorObservation
 from .modeling_factor_selection import AlphaFactorSelector
@@ -38,6 +43,8 @@ class ModelTrainingRequest:
     evaluate_factors: bool = False
     min_abs_ic: float = 0.02
     min_abs_ic_ir: float = 0.20
+    model_name: str = "linear"
+    model_parameters: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if not self.observations:
@@ -63,6 +70,8 @@ class DefaultModelTrainingService(ModelTrainingService):
     """Run the canonical alpha modeling workflow."""
 
     def train(self, request: ModelTrainingRequest) -> Any:
+        if isinstance(request, FrameTrainingRequest):
+            return train_frame_request(request)
         selector = None
         if request.evaluate_factors:
             selector = AlphaFactorSelector(
@@ -72,6 +81,7 @@ class DefaultModelTrainingService(ModelTrainingService):
         result = AlphaModelWorkflow(
             request.feature_names,
             request.horizon,
+            model=create_model(request.model_name, **(request.model_parameters or {})),
             factor_selector=selector,
         ).run(request.observations)
         if request.model_output:
@@ -122,4 +132,53 @@ def training_request_from_event(data: dict[str, Any]) -> ModelTrainingRequest:
         evaluate_factors=bool(data.get("evaluate_factors", False)),
         min_abs_ic=float(data.get("min_abs_ic", 0.02)),
         min_abs_ic_ir=float(data.get("min_abs_ic_ir", 0.20)),
+        model_name=data.get("model_name", "linear"),
+        model_parameters=data.get("model_parameters"),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class FrameTrainingRequest:
+    """Batch factor and market data passed across the model event boundary."""
+
+    factors: pl.DataFrame
+    market: pl.DataFrame
+    feature_names: tuple[str, ...]
+    config: dict[str, Any]
+    factor_train_end: str | None = None
+
+
+def frame_training_request_from_event(data: dict[str, Any]) -> FrameTrainingRequest:
+    factors, market = data.get("factors"), data.get("market")
+    features, config = data.get("feature_names"), data.get("config", {})
+    if not isinstance(factors, pl.DataFrame) or not isinstance(market, pl.DataFrame):
+        raise TypeError("factors and market must be Polars DataFrames")
+    if not isinstance(features, (tuple, list)) or not features or not all(isinstance(x, str) and x for x in features):
+        raise ValueError("feature_names must be a nonempty sequence of names")
+    if not isinstance(config, dict):
+        raise TypeError("modeling config must be an object")
+    return FrameTrainingRequest(factors, market, tuple(features), config, data.get("factor_train_end"))
+
+
+def train_frame_request(request: FrameTrainingRequest):
+    """Use the same workflow and configuration semantics as model experiments."""
+    raw = request.config
+    model_config = raw.get("model", {})
+    parameters = dict(model_config.get("parameters", {}))
+    name = model_config.get("name", "linear")
+    if name == "mlp":
+        parameters.setdefault("input_size", len(request.feature_names))
+        if parameters["input_size"] != len(request.feature_names):
+            raise ValueError("MLP input_size must match the number of features")
+    label = raw.get("label", {})
+    horizon, offset = label.get("horizon", 5), label.get("entry_offset", 1)
+    backtest_raw = raw.get("backtest", {})
+    backtest = (RankingBacktestConfig(**{"rebalance_every": horizon, "entry_offset": offset, **backtest_raw})
+                if backtest_raw is not None else None)
+    workflow = AlphaModelWorkflow(
+        request.feature_names, horizon, model=create_model(name, **parameters),
+        entry_offset=offset, standardize=raw.get("standardize", True),
+        splitter=ChronologicalSplitter(**raw.get("split", {})),
+        backtest_config=backtest, **raw.get("evaluation", {}),
+    )
+    return workflow.run_frames(request.factors, request.market, factor_train_end=request.factor_train_end)

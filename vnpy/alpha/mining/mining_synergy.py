@@ -13,7 +13,7 @@ from vnpy.alpha.mining.ga.ga_population import Individual
 from vnpy.alpha.mining.mining_evolution import search
 from vnpy.alpha.mining.mining_pool import PoolConfig
 from vnpy.alpha.mining.mining_workflow import _write_json
-from vnpy.config.config_runtime_config import load_runtime_config
+from vnpy.config.config_runtime_config import DEFAULT_RUNTIME_CONFIG, load_runtime_config
 
 
 def run_synergy(
@@ -73,7 +73,7 @@ def run_synergy(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default="config/config_runtime_basic_alphas.json")
+    parser.add_argument("--config", default=str(DEFAULT_RUNTIME_CONFIG))
     parser.add_argument("--capacity", type=int, default=10)
     parser.add_argument("--ridge", type=float, default=1e-3)
     parser.add_argument("--min-improvement", type=float, default=1e-6)

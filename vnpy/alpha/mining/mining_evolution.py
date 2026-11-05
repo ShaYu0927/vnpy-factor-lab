@@ -15,7 +15,7 @@ from vnpy.alpha.mining.ga.ga_fitness import FitnessEvaluator
 from vnpy.alpha.mining.mining_calculator import VnpyAlphaCalculator
 from vnpy.alpha.mining.mining_pool import PoolConfig, SynergisticAlphaPool
 from vnpy.alpha.alpha_domain import MarketFrame, SessionSplit
-from vnpy.config.config_runtime_config import RuntimeConfig, load_runtime_config
+from vnpy.config.config_runtime_config import DEFAULT_RUNTIME_CONFIG, RuntimeConfig, load_runtime_config
 from vnpy.datafeed.datafeed_data_parquet_feed import ParquetDataFeed
 
 
@@ -129,7 +129,7 @@ def search(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default="config/config_runtime_basic_alphas.json")
+    parser.add_argument("--config", default=str(DEFAULT_RUNTIME_CONFIG))
     parser.add_argument("--population", type=int)
     parser.add_argument("--generations", type=int)
     parser.add_argument("--elite-size", type=int)

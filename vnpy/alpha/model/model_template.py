@@ -46,6 +46,10 @@ class AlphaModel(BaseModel):
         """
         return
 
+    def training_info(self) -> dict[str, Any]:
+        """Return serializable training information, including for custom models."""
+        return {"model_class": type(self).__name__}
+
 
 class FineTunableAlphaModel(AlphaModel):
     """Alpha model that can continue learning from a new dataset."""

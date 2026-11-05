@@ -19,9 +19,7 @@ from vnpy.datafeed.datafeed_data_model import BarData, BarSource, MarketBar
 
 
 # 年度目录格式，例如 SHSE_2025、SZSE_2025。
-DAY_BAR_DIRECTORY_PATTERN = re.compile(
-    r"^(?P<market>[A-Z]+)_(?P<year>\d{4})$"
-)
+DAY_BAR_DIRECTORY_PATTERN = re.compile(r"^(?P<market>[A-Z]+)_(?P<year>\d{4})$")
 CHINA_TZ = ZoneInfo("Asia/Shanghai")
 DEFAULT_STOCK_MARKETS = ("SHSE", "SZSE")
 
@@ -33,7 +31,8 @@ class ParquetDataFeed:
         """初始化数据根目录，并定位实际存放日线文件的目录"""
         self.logger = get_logger("datafeed.parquet")
         self.root = Path(root).expanduser().resolve()
-        self.day_bar_dir = self._resolve_day_bar_dir(self.root)
+        self.downloader_dir = self.root / "raw" if (self.root / "raw").is_dir() else None
+        self.day_bar_dir = self.root if self.downloader_dir else self._resolve_day_bar_dir(self.root)
 
     def iter_history(
         self,
@@ -55,6 +54,17 @@ class ParquetDataFeed:
         end_dt = self._parse_datetime(end)
         if start_dt > end_dt:
             raise ValueError("start must not be later than end")
+
+        if self.downloader_dir:
+            from vnpy.datafeed.datafeed_data_downloader import load_downloader_frame
+            frame = load_downloader_frame(self.downloader_dir, start_dt, end_dt, symbols, markets,
+                                          skip_zero_volume, skip_invalid_ohlc)
+            for row in frame.sort(["datetime", "vt_symbol"]).iter_rows(named=True):
+                yield MarketBar(symbol=row["vt_symbol"], bob=row["datetime"], open=row["open"],
+                                high=row["high"], low=row["low"], close=row["close"],
+                                volume=row["volume"], amount=row["amount"], frequency=frequency,
+                                source=BarSource.PARQUET.value, extra={"source_file": row["source_file"]})
+            return
 
         symbol_list = self._normalize_values(symbols)
         market_list = self._resolve_markets(symbol_list, markets)
@@ -161,6 +171,11 @@ class ParquetDataFeed:
         end_dt = self._parse_datetime(end)
         if start_dt > end_dt:
             raise ValueError("start must not be later than end")
+
+        if self.downloader_dir:
+            from vnpy.datafeed.datafeed_data_downloader import load_downloader_frame
+            return load_downloader_frame(self.downloader_dir, start_dt, end_dt, symbols, markets,
+                                         skip_zero_volume, skip_invalid_ohlc).drop("source_file")
 
         symbol_list = self._normalize_values(symbols)
         files = self.resolve_files(

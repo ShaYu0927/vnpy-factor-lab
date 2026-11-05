@@ -8,6 +8,8 @@ import matplotlib.pyplot as plt
 from vnpy.alpha.dataset.dataset_template import AlphaDataset
 from vnpy.alpha.dataset.dataset_utility import Segment
 from vnpy.alpha.model.model_template import AlphaModel
+from vnpy.alpha.model.model_features import training_features
+from vnpy.alpha.model.model_reweighter import Reweighter, validate_weights
 
 
 class LgbModel(AlphaModel):
@@ -50,8 +52,11 @@ class LgbModel(AlphaModel):
         self.log_evaluation_period: int = log_evaluation_period
 
         self.model: lgb.Booster | None = None
+        self.feature_names: list[str] = []
+        if early_stopping_rounds < 0:
+            raise ValueError("early_stopping_rounds must be non-negative")
 
-    def _prepare_data(self, dataset: AlphaDataset) -> list[lgb.Dataset]:
+    def _prepare_data(self, dataset: AlphaDataset, reweighter: Reweighter | None = None) -> list[lgb.Dataset]:
         """
         Prepare data for training and validation
 
@@ -68,21 +73,28 @@ class LgbModel(AlphaModel):
         ds: list[lgb.Dataset] = []
 
         # Process training and validation separately
-        for segment in [Segment.TRAIN, Segment.VALID]:
+        segments = [Segment.TRAIN, Segment.VALID] if self.early_stopping_rounds else [Segment.TRAIN]
+        for segment in segments:
             # Get data for learning
             df: pl.DataFrame = dataset.fetch_learn(segment)
             df = df.sort(["datetime", "vt_symbol"])
 
             # Convert to numpy arrays
-            data = df.select(df.columns[2: -1]).to_pandas()
+            if df.is_empty():
+                raise ValueError(f"{segment.name.lower()} data must not be empty")
+            if segment == Segment.TRAIN:
+                self.feature_names = training_features(dataset, df, reweighter)
+            data = df.select(self.feature_names).to_pandas()
             label = np.array(df["label"])
 
             # Add training data
-            ds.append(lgb.Dataset(data, label=label))
+            weight = (validate_weights(reweighter(df), df.height)
+                      if reweighter is not None and segment == Segment.TRAIN else None)
+            ds.append(lgb.Dataset(data, label=label, weight=weight))
 
         return ds
 
-    def fit(self, dataset: AlphaDataset) -> None:
+    def fit(self, dataset: AlphaDataset, reweighter: Reweighter | None = None) -> None:
         """
         Fit the model using the dataset
 
@@ -96,19 +108,19 @@ class LgbModel(AlphaModel):
         None
         """
         # Prepare task data
-        ds: list[lgb.Dataset] = self._prepare_data(dataset)
+        ds: list[lgb.Dataset] = self._prepare_data(dataset, reweighter)
 
         # Execute model training
         self.model = lgb.train(
             self.params,
             ds[0],
             num_boost_round=self.num_boost_round,
-            valid_sets=ds,
-            valid_names=["train", "valid"],
+            valid_sets=ds if self.early_stopping_rounds else None,
+            valid_names=["train", "valid"] if self.early_stopping_rounds else None,
             callbacks=[
-                lgb.early_stopping(self.early_stopping_rounds),      # Early stopping callback
-                lgb.log_evaluation(self.log_evaluation_period)       # Logging callback
-            ]
+                *([lgb.early_stopping(self.early_stopping_rounds)] if self.early_stopping_rounds else []),
+                lgb.log_evaluation(self.log_evaluation_period),
+            ],
         )
 
     def predict(self, dataset: AlphaDataset, segment: Segment) -> np.ndarray:
@@ -141,11 +153,24 @@ class LgbModel(AlphaModel):
         df = df.sort(["datetime", "vt_symbol"])
 
         # Convert to numpy array
-        data: np.ndarray = df.select(df.columns[2: -1]).to_numpy()
+        data: np.ndarray = df.select(self.feature_names).to_numpy()
 
         # Return prediction results
         result: np.ndarray = cast(np.ndarray, self.model.predict(data))
         return result
+
+    def training_info(self) -> dict:
+        return {
+            "model_class": type(self).__name__,
+            "parameters": {**self.params, "num_boost_round": self.num_boost_round,
+                           "early_stopping_rounds": self.early_stopping_rounds,
+                           "log_evaluation_period": self.log_evaluation_period},
+            "feature_names": self.feature_names,
+            "fitted": self.model is not None,
+            "best_iteration": (self.model.best_iteration or None) if self.model is not None else None,
+            "trained_iterations": self.model.current_iteration() if self.model is not None else None,
+            "training_mode": "early_stopping" if self.early_stopping_rounds else "fixed_rounds",
+        }
 
     def detail(self) -> None:
         """

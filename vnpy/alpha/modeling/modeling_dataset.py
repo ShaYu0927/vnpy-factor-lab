@@ -17,8 +17,10 @@ class FrameDataset:
     """Adapt prepared frames to the existing AlphaModel dataset interface."""
 
     def __init__(
-        self, train: pl.DataFrame, valid: pl.DataFrame, test: pl.DataFrame
+        self, train: pl.DataFrame, valid: pl.DataFrame, test: pl.DataFrame,
+        feature_names: Sequence[str] | None = None,
     ) -> None:
+        self.feature_names = tuple(feature_names) if feature_names is not None else None
         self.frames: dict[Segment, pl.DataFrame] = {
             segment: frame.sort(["datetime", "vt_symbol"])
             for segment, frame in (
@@ -128,12 +130,7 @@ class ForwardReturnDatasetBuilder:
 class ChronologicalSplitter:
     """Split complete dates and purge boundary labels that look into the future."""
 
-    def __init__(
-        self,
-        train_ratio: float = 0.6,
-        valid_ratio: float = 0.2,
-        purge_horizon: int = 0,
-    ) -> None:
+    def __init__(self, train_ratio: float = 0.6, valid_ratio: float = 0.2, purge_horizon: int = 0,) -> None:
         import math
 
         if (
@@ -147,18 +144,14 @@ class ChronologicalSplitter:
             or valid_ratio <= 0
             or train_ratio + valid_ratio >= 1
         ):
-            raise ValueError(
-                "split ratios must be positive and leave room for test data"
-            )
+            raise ValueError("split ratios must be positive and leave room for test data")
         if purge_horizon < 0:
             raise ValueError("purge_horizon must not be negative")
         self.train_ratio = train_ratio
         self.valid_ratio = valid_ratio
         self.purge_horizon = purge_horizon
 
-    def split(
-        self, frame: pl.DataFrame, *, sessions: Sequence | None = None
-    ) -> DatasetSplit:
+    def split(self, frame: pl.DataFrame, *, sessions: Sequence | None = None) -> DatasetSplit:
         # 获取所有交易日期，并按时间排序
         dates = (
             sorted(set(sessions))
@@ -216,9 +209,7 @@ class ChronologicalSplitter:
         if self.purge_horizon:
             usable_dates = len(dates) - 2 * self.purge_horizon
             if usable_dates < 3:
-                raise ValueError(
-                    "not enough labeled dates after purging train/valid/test boundaries"
-                )
+                raise ValueError("not enough labeled dates after purging train/valid/test boundaries")
             train_count = max(1, int(usable_dates * self.train_ratio))
             valid_count = max(1, int(usable_dates * self.valid_ratio))
             if train_count + valid_count >= usable_dates:

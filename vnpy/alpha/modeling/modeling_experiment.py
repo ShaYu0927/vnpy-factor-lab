@@ -15,7 +15,7 @@ from vnpy.alpha.alpha_engine import AlphaEngine
 from vnpy.alpha.model.model_factory import create_model
 from vnpy.alpha.selection.selection_ranking import FrozenPool
 from vnpy.datafeed.datafeed_data_parquet_feed import ParquetDataFeed
-from vnpy.config.config_runtime_config import load_runtime_config
+from vnpy.config.config_runtime_config import DEFAULT_RUNTIME_CONFIG, load_runtime_config
 
 from .modeling_backtesting import RankingBacktestConfig
 from .modeling_dataset import ChronologicalSplitter
@@ -76,7 +76,12 @@ def run_experiment(
     output_root: str | Path | None = None,
 ) -> Path:
     path = Path(config_path).expanduser().resolve()
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    document = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(document, dict):
+        raise ValueError("config must be an object")
+    raw = document.get("modeling", document)
+    if not isinstance(raw, dict):
+        raise ValueError("modeling config must be an object")
 
     def resolve(value):
         target = Path(value).expanduser()
@@ -122,19 +127,28 @@ def run_experiment(
         if demo:
             factors, market = demo_frames()
         else:
-            market_config = raw["market"]
+            market_config = raw.get("market", {})
             if "file" in market_config:
                 market_path = resolve(market_config["file"])
                 market = pl.read_parquet(market_path)
                 context["market_file"] = str(market_path)
             else:
-                runtime = load_runtime_config(resolve(market_config["runtime_config"]))
-                settings = runtime.raw["parquet"]
-                market = ParquetDataFeed(settings["root"]).load_frame(
-                    start=settings["start"],
-                    end=settings["end"],
-                    symbols=settings.get("symbols"),
-                    markets=settings.get("markets"),
+                runtime_path = (
+                    resolve(market_config["runtime_config"])
+                    if "runtime_config" in market_config
+                    else path
+                )
+                runtime = load_runtime_config(runtime_path)
+                settings = runtime.parquet
+                market = ParquetDataFeed(settings.root).load_frame(
+                    start=settings.start,
+                    end=settings.end,
+                    symbols=settings.symbols,
+                    markets=settings.markets,
+                    frequency=settings.frequency,
+                    skip_zero_volume=settings.skip_zero_volume,
+                    skip_invalid_ohlc=settings.skip_invalid_ohlc,
+                    allow_missing_years=settings.allow_missing_years,
                 )
                 context["market_runtime_config"] = runtime.raw
             factor_config = raw.get("factors", {})
@@ -248,6 +262,7 @@ def run_experiment(
         context.update(
             status="complete",
             feature_names=features,
+            training_info=result.artifact.metadata["training_info"],
             rows={
                 "market": market.height,
                 "factors": factors.height,
@@ -268,7 +283,7 @@ def run_experiment(
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default="config/config_modeling.json")
+    parser.add_argument("--config", default=str(DEFAULT_RUNTIME_CONFIG))
     parser.add_argument("--pool", help="Existing pool.json; no factor search is run")
     parser.add_argument(
         "--model",

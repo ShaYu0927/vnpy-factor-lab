@@ -278,7 +278,7 @@ def test_rank_ic_and_groups_do_not_manufacture_signal_from_ties():
 
 
 def test_experiment_writes_reviewable_results_and_failure_manifest(tmp_path):
-    config = Path(__file__).resolve().parents[1] / "config/config_modeling.json"
+    config = Path(__file__).resolve().parents[1] / "config/config_runtime.json"
     output = run_experiment(config, demo=True, output_root=tmp_path / "ok")
     manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["status"] == "complete" and manifest["synthetic_demo"]
@@ -302,7 +302,7 @@ def test_experiment_writes_reviewable_results_and_failure_manifest(tmp_path):
     assert json.loads(failed.read_text(encoding="utf-8"))["status"] == "failed"
 
 
-def test_experiment_reuses_existing_pool_formulas_without_modifying_pool(tmp_path):
+def test_experiment_reuses_existing_pool_formulas_without_modifying_pool(tmp_path, monkeypatch):
     factors, market = demo_frames()
     market_path = tmp_path / "market.parquet"
     market.write_parquet(market_path)
@@ -348,6 +348,28 @@ def test_experiment_reuses_existing_pool_formulas_without_modifying_pool(tmp_pat
     assert (
         (output / "pool.snapshot.json").read_bytes() == before == pool_path.read_bytes()
     )
+
+    # The unified config supplies the market settings to modeling as well as replay.
+    source = Path(__file__).resolve().parents[1] / "config/config_runtime.json"
+    unified = json.loads(source.read_text(encoding="utf-8"))
+    unified["parquet"].update(
+        root="shared-market", symbols="SHSE.600000", skip_zero_volume=True
+    )
+    unified["modeling"]["factors"]["pool"] = str(pool_path)
+    unified_config = tmp_path / "config_runtime.json"
+    unified_config.write_text(json.dumps(unified), encoding="utf-8")
+    captured = {}
+    feed = "vnpy.alpha.modeling.modeling_experiment.ParquetDataFeed"
+    monkeypatch.setattr(f"{feed}.__init__", lambda self, root: captured.update(root=root))
+    monkeypatch.setattr(
+        f"{feed}.load_frame", lambda self, **kwargs: captured.update(kwargs) or market
+    )
+    output = run_experiment(unified_config, output_root=tmp_path / "unified")
+    manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "complete"
+    assert captured["root"] == "shared-market"
+    assert captured["symbols"] == "SHSE.600000"
+    assert captured["skip_zero_volume"] is True
 
 
 def test_insufficient_history_fails_instead_of_silently_overlapping_splits():

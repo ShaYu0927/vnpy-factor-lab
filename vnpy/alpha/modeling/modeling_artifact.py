@@ -47,7 +47,7 @@ class ModelArtifact:
         frame = self.preprocessor.transform(frame).with_columns(
             pl.lit(None, dtype=pl.Float64).alias("label")
         )
-        dataset = FrameDataset(frame.head(0), frame.head(0), frame)
+        dataset = FrameDataset(frame.head(0), frame.head(0), frame, self.feature_names)
         values = np.asarray(self.model.predict(dataset, Segment.TEST), dtype=float)
         if values.shape != (frame.height,) or not np.isfinite(values).all():
             raise ValueError(

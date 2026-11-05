@@ -9,8 +9,6 @@ from time import perf_counter
 
 import polars as pl
 
-from vnpy.common.common_logger import get_logger
-from vnpy.datafeed.datafeed_data_daily_store import atomic_parquet
 from vnpy.datafeed.datafeed_data_market_module import load_market_snapshot
 
 
@@ -40,19 +38,14 @@ def parse_history_batch_config(raw, config_dir: Path) -> HistoryBatchConfig | No
     return HistoryBatchConfig(workers, str(path.resolve())) if enabled else None
 
 
-def run_history_batch(runtime, options, engine, definitions, *, module_engine, evaluation=None) -> dict:
+def run_history_batch(runtime, options, engine, definitions, *, module_engine, evaluation=None,
+                      on_factors_ready=None) -> dict:
     """Borrow module-owned market data for one formula calculation round."""
     started = perf_counter()
-    logger = get_logger("main.history_batch")
     setting = runtime.parquet
-    logger.info("[batch/market] requesting markets=%s start=%s end=%s", setting.markets, setting.start, setting.end)
     loaded = load_market_snapshot(module_engine, setting)
     market = loaded.snapshot.frame
     read_seconds = perf_counter() - started
-    logger.info("[batch/market] snapshot=%s reused=%s", loaded.snapshot.snapshot_id, loaded.reused)
-    logger.info("[batch/calculate] rows=%d symbols=%d factors=%d workers=%d polars_threads=%d",
-                market.height, market["vt_symbol"].n_unique(), len(engine.definitions),
-                options.workers, pl.thread_pool_size())
     calculation_started = perf_counter()
     factors = engine.calculate_parallel(market, workers=options.workers)
     calculate_seconds = perf_counter() - calculation_started
@@ -75,11 +68,9 @@ def run_history_batch(runtime, options, engine, definitions, *, module_engine, e
         "read_seconds": round(read_seconds, 6), "calculate_seconds": round(calculate_seconds, 6),
         "market_snapshot_id": loaded.snapshot.snapshot_id, "market_reused": loaded.reused,
         "market_load_seconds": round(loaded.snapshot.load_seconds, 6),
-        "output": str(output), "factors_path": str(output / "factors.parquet"),
+        "output": str(output),
     }
     try:
-        atomic_parquet(market, output / "market.parquet")
-        atomic_parquet(factors, output / "factors.parquet")
         if evaluation is not None:
             from vnpy.alpha.modeling.modeling_runtime_evaluation import evaluate_frames
             from vnpy.alpha.alpha_time_split import build_session_split
@@ -91,6 +82,8 @@ def run_history_batch(runtime, options, engine, definitions, *, module_engine, e
                 context={"runtime": runtime.raw, "input": asdict(setting),
                          "factor_source": "history batch result reused without rereading or recalculating"},
             )
+        if on_factors_ready is not None:
+            summary.update(on_factors_ready(factors, market, output))
         summary["elapsed_seconds"] = round(perf_counter() - started, 6)
         manifest.update(summary, status="complete")
     except Exception as exc:
@@ -100,5 +93,4 @@ def run_history_batch(runtime, options, engine, definitions, *, module_engine, e
         (output / "manifest.json").write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
         )
-    logger.info("[batch/complete] %s", summary)
     return summary

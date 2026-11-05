@@ -12,7 +12,7 @@ from vnpy.alpha.alpha_time_split import TimeSplitConfig, parse_time_split_config
 DEFAULT_FREQUENCY = "1d"
 DEFAULT_FACTOR_MODE = os.getenv("VNPY_FACTOR_MODE", "thread")
 DEFAULT_FACTOR_MAX_WORKERS = int(os.getenv("VNPY_FACTOR_MAX_WORKERS", "4"))
-DEFAULT_RUNTIME_CONFIG = Path(__file__).resolve().parents[2] / "config" / "config_runtime_warm_start.json"
+DEFAULT_RUNTIME_CONFIG = Path(__file__).resolve().parents[2] / "config" / "config_runtime.json"
 
 EVENT_ML_SIGNAL = "eMlSignal"
 

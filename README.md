@@ -35,18 +35,14 @@ LightGBM、PyTorch 环境。自定义 `AlphaModel` 可直接传入工作流，�
 ..\.venv\Scripts\python.exe -m vnpy.alpha.modeling.modeling_experiment --pool data/alpha_synergy/实际运行目录/pool.json
 ```
 
-默认配置是 `config/config_modeling.json`。行情沿用其中 `market.runtime_config` 指向的已有
-运行配置；这里只加载行情，不启动 GA、事件回放或实盘。`--model linear` 等参数可以切换模型
-（同时清空原模型的专属参数）；需要模型参数时编辑配置的 `model.parameters`。MLP 自动从
-因子数量确定 `input_size`，若手动指定则必须与输入数量一致。默认行情配置沿用现有池回放的
-100 只股票范围，可在 `market.runtime_config` 中切换。
+所有入口默认读取 [config/config_runtime.json](config/config_runtime.json)。建模参数位于 `modeling`，行情和股票范围共用顶层 `parquet`；建模只加载行情，不启动 GA、事件回放或实盘。`--model linear` 等参数可以切换模型（同时清空原模型的专属参数）；需要模型参数时编辑 `modeling.model.parameters`。MLP 自动从因子数量确定 `input_size`，手动指定时必须与输入数量一致。
 
 池输入复用成员公式和共同预热长度，预测模型在 train 上学习自己的系数，不使用原池组合权重。
 池的 `sample.train_end_exclusive` 必须不晚于模型 valid 起点，否则拒绝运行，避免先用验证或测试
 行情选因子再回测。默认训练比例 0.7 与现有因子池默认设置一致，但仍会检查实际边界。
-若已经有因子矩阵和行情表，可在配置中改用 `factors.file`、`market.file` 两个 Parquet 路径；
+若已经有因子矩阵和行情表，可在配置中改用 `modeling.factors.file`、`modeling.market.file` 两个 Parquet 路径；
 相对路径以配置文件目录为基准，文件必须含 `datetime`、`vt_symbol`，行情另需 `close`。
-`feature_names` 可显式指定有效因子列；`factors.train_end_exclusive` 可提供因子筛选训练边界。
+`modeling.feature_names` 可显式指定有效因子列；`modeling.factors.train_end_exclusive` 可提供因子筛选训练边界。
 未提供来源边界的因子文件会在 manifest 中标为未验证，调用者仍须保证因子因果性和训练期筛选。
 
 Python 直接接入已有因子结果：
@@ -101,7 +97,7 @@ cd E:\GitHupCode\vnpy-master\vnpy-master
 ..\.venv\Scripts\python.exe vnpy\vnpy_main.py
 ```
 
-使用已安装项目依赖及 alpha 可选依赖的 Python 环境。默认配置为 [config/config_runtime_warm_start.json](config/config_runtime_warm_start.json)，由 [config_runtime_config.py](vnpy/config/config_runtime_config.py) 中的 `DEFAULT_RUNTIME_CONFIG` 定位；在 IDE 中无需设置命令行参数。切换配置时使用 `--config`。
+使用已安装项目依赖及 alpha 可选依赖的 Python 环境。默认配置为 [config/config_runtime.json](config/config_runtime.json)，由 [config_runtime_config.py](vnpy/config/config_runtime_config.py) 中的 `DEFAULT_RUNTIME_CONFIG` 定位；在 IDE 中无需设置命令行参数。切换配置时使用 `--config`。
 
 ### 启动前配置行情与种子
 
@@ -109,9 +105,9 @@ cd E:\GitHupCode\vnpy-master\vnpy-master
 
 | 配置项 | 当前值 | 作用 |
 | --- | --- | --- |
-| `parquet.root` | `F:/Quantitative/parquet/basic_data/day_bar` | 本地行情根目录，换成实际存在的目录 |
-| `parquet.start` / `parquet.end` | `2026-01-01` / `2026-03-31` | 本次研究与回放的行情范围 |
-| `parquet.markets` / `parquet.symbols` | `SHSE,SZSE` / `null` | 沪深市场，不按固定代码名单截取股票 |
+| `parquet.root` | `F:/Quantitative/a-share-downloader/daily` | 下载器日线根目录 |
+| `parquet.start` / `parquet.end` | `2026-04-30` / `2026-10-30` | 本次研究与回放的行情范围 |
+| `parquet.markets` / `parquet.symbols` | `SHSE,SZSE` / 10 只沪市股票 | 按固定代码名单筛选股票 |
 | `alphas` | 6 个基础公式 | 同时作为固定回放因子和热启动搜索起点 |
 | `time_split.train_fraction` | `0.7` | 按共享交易日将前 70% 分为训练段，其余为留出段 |
 | `genetic_search.enabled` | `true` | 启用自动搜索与候选冻结流程 |
@@ -132,7 +128,7 @@ cd E:\GitHupCode\vnpy-master\vnpy-master
 
 ```text
 vnpy_main.main()
-  → 加载 config_runtime_warm_start.json
+  → 加载 config_runtime.json
   → ApplicationRuntime.run() 选择 genetic_search 分支
   → run_genetic_replay() 加载行情并按共享交易日切分
   → WarmStartEvolutionEngine：对每个准入 alpha 独立搜索
@@ -182,7 +178,7 @@ data/
 仅调试搜索时，可运行下列独立入口。它返回内存结果并打印摘要，不启动回放，也不写入上述运行目录：
 
 ```powershell
-python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime_warm_start.json
+python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime.json
 ```
 
 当前已完成算法约束、主入口接入及留出数据隔离的测试验证；尚未完成真实市场上与随机 GP 的等预算收益效果比较。策略模块目前提供因子事件接口，具体买卖规则、下单和成交闭环仍需接入。
@@ -197,13 +193,7 @@ GA 候选 → 协同池拟合与筛选 → pool.json
 主入口 factor_pool → RealtimeFactorModule → 原始因子 + synergy_score → FACTOR → 策略接口
 ```
 
-使用 [config/config_runtime_pool.json](config/config_runtime_pool.json) 运行已有研究组合：
-
-```powershell
-python vnpy/vnpy_main.py --config config/config_runtime_pool.json
-```
-
-示例引用本机已有的 5 因子池和训练时的 100 只股票，行情范围为 2026 年一季度，`batch_size=17` 用于验证跨批次截面对齐。替换研究结果时修改 `factor_pool.path`；替换数据源和股票范围时修改 `parquet`。池路径和输出路径相对配置文件目录解析。不带 `--config` 启动主入口时使用下文的热启动 GP 配置；加载冻结因子池时使用这里的显式配置。
+运行已有研究组合时，编辑统一配置：启用 `factor_pool.enabled`，设置 `factor_pool.path`，指定 `parquet.symbols` 中的固定股票池，并关闭其他互斥分支，然后运行 `python vnpy/vnpy_main.py`。池路径和输出路径相对配置文件目录解析。
 
 ```json
 "factor_pool": {
@@ -238,7 +228,7 @@ python vnpy/vnpy_main.py --config config/config_runtime_pool.json
 python -m vnpy.alpha.selection.selection_ranking --pool data/alpha_synergy/synergy_20261018T144940Z__o5cfx7i/pool.json --as-of 2026-09-15 --top 50
 ```
 
-`--config` 默认读取 `config/config_runtime_basic_alphas.json`。行情起点、数据源及市场沿用配置，要求 `parquet.symbols=null`，不截取前若干只股票；`--as-of` 指定精确的信号日期，并覆盖配置行情终点。不指定时使用配置范围内最新的实际行情日期。指定日期缺少 A 股行情时明确失败，不自动回退。行情起点须提供足够预热历史；训练结束边界之前的排名明确拒绝。
+`--config` 默认读取 `config/config_runtime.json`。行情起点、数据源及市场沿用配置，要求 `parquet.symbols=null`，不截取前若干只股票；`--as-of` 指定精确的信号日期，并覆盖配置行情终点。不指定时使用配置范围内最新的实际行情日期。指定日期缺少 A 股行情时明确失败，不自动回退。行情起点须提供足够预热历史；训练结束边界之前的排名明确拒绝。
 
 排名范围按代码限定为沪市主板、科创板、深市主板和创业板（`SHSE.60/68`、`SZSE.00/30`），不包含北交所、ETF、债券及 B 股。首先计算完整历史中的因子，再在信号日筛掉无当日行情、无正成交量、OHLC 无效、预热不足或任一因子非有限的股票。所有因子使用同一有效股票截面去均值并缩放为单位 L2 范数，沿用池训练的归一化算法，最后求 `score = Σ(normalized_factor × frozen_weight)`。权重允许为负，不取绝对值，也不转换为资金仓位。按分数降序排列，同分按代码升序给出连续序号。若某个因子在当日截面恒定，或整个组合分数退化，明确失败，不静默丢弃因子或修改权重。
 
@@ -263,7 +253,7 @@ python -m vnpy.alpha.selection.selection_ranking --pool data/alpha_synergy/syner
 在项目目录运行（使用已安装项目依赖的 Python 环境）：
 
 ```powershell
-python -m vnpy.alpha.mining.mining_synergy --config config/config_runtime_basic_alphas.json --capacity 10 --ridge 0.001
+python -m vnpy.alpha.mining.mining_synergy --config config/config_runtime.json --capacity 10 --ridge 0.001
 ```
 
 默认每次新建 `data/alpha_synergy/synergy_.../`，输出 `pool.json`、`manifest.json` 和各代候选记录；`--output-root` 可指定相对当前工作目录的输出根目录。`pool.json` 包含原始公式、有符号权重、训练组合 IC/Rank IC、固定样本范围、标签周期及每次候选的接受/拒绝原因。
@@ -274,11 +264,11 @@ python -m vnpy.alpha.mining.mining_synergy --config config/config_runtime_basic_
 
 ## 文件命名约定
 
-项目源码、配置和前端源码统一采用 `所在目录名_职责名.扩展名`，已有目录前缀不重复添加。例如 `event/event_engine.py`、`expression/expression_parser.py`、`config/config_runtime_basic_alphas.json` 和 `web/src/src_main.js`。
+项目源码、配置和前端源码统一采用 `所在目录名_职责名.扩展名`，已有目录前缀不重复添加。例如 `event/event_engine.py`、`expression/expression_parser.py`、`config/config_runtime.json` 和 `web/src/src_main.js`。
 
 Python 包入口使用 `__init__.py`；测试使用 `test_*.py`，测试配置使用 `conftest.py`。`pyproject.toml`、`package.json`、锁文件、Vite 的 `index.html`、`README.md` 和 `LICENSE` 使用对应工具的标准名称。依赖目录、缓存、日志、行情数据和构建产物采用各自工具生成的名称。
 
-应用入口为 `python vnpy/vnpy_main.py`，默认读取 `config/config_runtime_warm_start.json`，自动执行固定结构热启动 GP。文件名规则由 `tests/test_project_naming.py` 检查，新增模块也应使用相同约定。
+应用入口为 `python vnpy/vnpy_main.py`，默认读取 `config/config_runtime.json`，自动执行固定结构热启动 GP。文件名规则由 `tests/test_project_naming.py` 检查，新增模块也应使用相同约定。
 
 ## 项目目标
 
@@ -317,7 +307,7 @@ flowchart LR
 | 部分 | 状态 |
 | --- | --- |
 | 本地 Parquet 行情读取 | 已验证沪深 2026 年已有行情，共 8594 个标的、1418741 条日线 |
-| 全市场批量因子计算 | 支持 Polars 内部并行及公式分组并发，默认计算 6 个固定公式和 15 个候选 |
+| 全市场批量因子计算 | 支持 Polars 内部并行及公式分组并发，可计算固定公式和随机候选 |
 | 行情模块与快照复用 | 独立 `market` 模块长期持有行情，支持跨轮次复用、刷新、清空和退出释放 |
 | Alpha 公式、表达式树、解析与计算 | 已有代码 |
 | 未来收益标签与 Rank IC 评价 | 已接入主入口，调用 Alphalens，输出训练/留出分段报告 |
@@ -339,10 +329,7 @@ flowchart LR
 | [vnpy/vnpy_main.py](vnpy/vnpy_main.py) | 应用启动入口：初始化日志、加载配置并调用运行实例 |
 | [vnpy/app/app_runtime.py](vnpy/app/app_runtime.py) | `ApplicationRuntime`：选择运行分支，管理模块引擎和退出清理 |
 | [vnpy/replay/replay_parquet.py](vnpy/replay/replay_parquet.py) | `ParquetReplay`：注册因子与策略模块、按时间投递行情、等待队列并统计结果 |
-| [examples/full_market_batch.py](examples/full_market_batch.py) | 全市场批量计算入口，可在 IDE 中直接运行 |
-| [config/config_runtime_full_market.json](config/config_runtime_full_market.json) | 沪深 2026 年全部已有行情、21 个公式、启用批量计算，默认关闭评价 |
-| [config/config_runtime_warm_start.json](config/config_runtime_warm_start.json) | 当前默认配置：沪深全市场一季度行情、6 个种子、固定结构热启动 GP、留出段回放及评价 |
-| [config/config_runtime_basic_alphas.json](config/config_runtime_basic_alphas.json) | 基础配置：6 个基础公式、原随机 GP 搜索及 Alphalens 评价 |
+| [config/config_runtime.json](config/config_runtime.json) | 当前默认配置：10 只沪市股票日线、6 个种子、固定结构热启动 GP、留出段回放及评价 |
 | [vnpy/alpha/mining/ga/ga_warm_start.py](vnpy/alpha/mining/ga/ga_warm_start.py) | 固定结构热启动 GP：独立种子进化、评分缓存、逐代记录及有限退出 |
 | [vnpy/alpha/mining/ga/ga_structure.py](vnpy/alpha/mining/ga/ga_structure.py) | 树形签名与兼容点替换，区分模板与完整公式身份 |
 | [vnpy/alpha/mining/mining_replay.py](vnpy/alpha/mining/mining_replay.py) | 训练候选冻结、留出段回放及运行记录 |
@@ -365,11 +352,11 @@ flowchart LR
 
 ## 运行入口与配置
 
-全市场历史批量计算已提供独立入口：[examples/full_market_batch.py](examples/full_market_batch.py)。直接在 IDE 运行该文件，或在项目目录执行 `python examples/full_market_batch.py`，读取 [config/config_runtime_full_market.json](config/config_runtime_full_market.json)。`vnpy/vnpy_main.py` 默认使用下面的沪深全市场一季度回放配置。
+历史批量计算通过主入口运行：在统一配置中启用 `history_batch.enabled`，关闭 `genetic_search.enabled` 和 `parquet_import.enabled`，按需设置 `parquet` 日期范围，然后运行 `python vnpy/vnpy_main.py`。默认配置使用固定股票池和热启动 GP。
 
 ### 全市场批量读取和并行计算
 
-新配置读取本地 `SHSE,SZSE` 两个市场在 2026 年全年范围内已有的全部标的行情，`symbols = null` 表示不按代码筛选；这里的“全市场”指所选市场文件内的所有标的，不自动限定为 A 股普通股票，也不包含未选择的市场。配置范围为 `2026-01-01` 至 `2026-12-31`，实际读取到文件中最新已有日期，不补齐尚未出现的交易日。启动时合并 6 个固定公式与 15 个自动候选，随后一次计算完整区间并保存行情、因子结果和运行记录。
+`parquet.symbols = null` 表示不按代码筛选；读取范围由 `parquet.markets`、`parquet.start` 和 `parquet.end` 决定，不自动限定为 A 股普通股票。批量计算可按需要开启 `expression_iteration.enabled`，合并固定公式与随机候选。
 
 ```json
 "history_batch": {
@@ -381,7 +368,7 @@ flowchart LR
 
 `ParquetDataFeed.load_frame()` 直接扫描 Parquet，把日期、标的和数据过滤下推到读取阶段，仅加载行情字段，跳过逐条构造 K 线对象。Polars 并行读取文件，统一检查主键并排序后计算全部公式。`workers = 1` 使用合并执行计划与 Polars 内部线程池，并非单线程计算；大于 1 时，额外用线程池并发执行多组公式。每组共享完整行情表，保留跨年滚动历史和同日完整可用截面，不按股票或日期切断公式依赖。增加组数会失去跨组公共表达式复用、增加中间数据内存，不保证更快。
 
-输出写入 `data/history_batch/batch_.../` 的 `market.parquet`、`factors.parquet` 和 `manifest.json`。每次运行使用独立目录；记录输入配置、实际日期、标的数、公式、读取/计算/总耗时和运行状态。输出路径相对配置文件定位，不依赖 IDE 工作目录。新配置默认关闭因子评价；开启 `factor_evaluation.enabled` 后，评价直接复用本次行情与因子结果。`history_batch` 与 `parquet_import` 不可同时启用。
+输出写入 `data/history_batch/batch_.../` 的 `manifest.json`；行情和因子数据在内存中传递，不单独保存 Parquet 文件。每次运行使用独立目录；记录输入配置、实际日期、标的数、公式、读取/计算/总耗时和运行状态。输出路径相对配置文件定位，不依赖 IDE 工作目录。新配置默认关闭因子评价；开启 `factor_evaluation.enabled` 后，评价直接复用本次行情与因子结果。`history_batch` 与 `parquet_import` 不可同时启用。
 
 当前实现需要所选区间的行情、因子输出与计算中间结果能放进内存；不会自动读取起始日期之前的预热行情，窗口不足处保留空值。停牌或缺失行情不填充，横截面按该日经过过滤后实际存在的标的计算。
 
@@ -504,7 +491,7 @@ vnpy/datafeed/
 
 ### 沪深全市场行情回放
 
-当前默认加载 `config/config_runtime_warm_start.json`，使用 `mode = "parquet"`，并设置 `parquet_import.enabled = false`，先执行热启动搜索，再进入留出段行情回放。
+当前默认加载 `config/config_runtime.json`，使用 `mode = "parquet"`，并设置 `parquet_import.enabled = false`，先执行热启动搜索，再进入留出段行情回放。
 
 启动前根据本机情况检查行情目录、实际可用日期和股票范围。依赖准备好后，使用项目 `.venv` 解释器，在 IDE 中直接运行 `vnpy/vnpy_main.py`，无需命令行参数。
 
@@ -512,9 +499,9 @@ vnpy/datafeed/
 
 ## 基础因子验证配置
 
-直接运行 `vnpy/vnpy_main.py`，自动加载 [config/config_runtime_warm_start.json](config/config_runtime_warm_start.json)，执行固定结构热启动遗传搜索、候选冻结、留出段回放及评估。将 `genetic_search.enabled` 和 `expression_iteration.enabled` 同时设为 `false`，可只验证下面 6 个固定公式。默认路径在 `vnpy/config/config_runtime_config.py` 的 `DEFAULT_RUNTIME_CONFIG` 中设置，按源码位置定位，不依赖 IDE 的工作目录。
+直接运行 `vnpy/vnpy_main.py`，自动加载 [config/config_runtime.json](config/config_runtime.json)，执行固定结构热启动遗传搜索、候选冻结、留出段回放及评估。将 `genetic_search.enabled` 和 `expression_iteration.enabled` 同时设为 `false`，可只验证下面 6 个固定公式。默认路径在 `vnpy/config/config_runtime_config.py` 的 `DEFAULT_RUNTIME_CONFIG` 中设置，按源码位置定位，不依赖 IDE 的工作目录。
 
-默认配置读取沪深市场在 2026 年第一季度已有的全部标的日线，沿用本地行情目录；`parquet.symbols = null` 不按代码筛选，`parquet.markets = "SHSE,SZSE"` 选择沪深市场。不会要求每只标的都有完整季度数据，也不自动限定为普通股票。`parquet.batch_size = 100` 控制同一时刻每批最多计算的股票数；不足一批和日期切换时也会处理。缺少年度文件时直接报错。基础公式如下：
+默认配置读取下载器目录中 10 只沪市股票在 2026-04-30 至 2026-10-30 的日线；`parquet.symbols` 指定代码，`parquet.markets = "SHSE,SZSE"` 选择沪深市场。下载器格式按 `raw/来源/代码.SH.parquet` 或 `代码.SZ.parquet` 保存，缺少指定股票文件或同一股票有多个来源文件时会报错。数据更新后需相应调整配置的结束日期；不同来源的复权和成交量口径须自行核实。年度 Parquet 格式仍受支持。`parquet.batch_size = 100` 控制同一时刻每批最多计算的股票数；不足一批和日期切换时也会处理。基础公式如下：
 
 | 名称 | 公式 | 含义 |
 | --- | --- | --- |
@@ -643,7 +630,7 @@ StrategyEngineModule.handle() → StrategyEngine.on_event() → on_factor()
 
 ## 第一阶段：表达式随机迭代
 
-在当前加载的配置中关闭 `genetic_search.enabled`、开启 `expression_iteration.enabled` 后，在 IDE 中运行现有 [vnpy/vnpy_main.py](vnpy/vnpy_main.py)，即可使用原有随机表达式流程。默认加载 `config/config_runtime_warm_start.json`，顶层 `expression_iteration` 控制生成过程：
+在当前加载的配置中关闭 `genetic_search.enabled`、开启 `expression_iteration.enabled` 后，在 IDE 中运行现有 [vnpy/vnpy_main.py](vnpy/vnpy_main.py)，即可使用原有随机表达式流程。默认加载 `config/config_runtime.json`，顶层 `expression_iteration` 控制生成过程：
 
 ```json
 "expression_iteration": {
@@ -787,11 +774,11 @@ Rank IC 使用 Alphalens 的 Spearman 截面相关；先剔除股票不足、因
 
 主入口默认使用 `genetic_search.evolution.strategy="warm_start"`，按 [Warm Start GP 论文](https://arxiv.org/abs/2412.00896) 的单起点、固定树形方法搜索。原有 `random_gp` 策略继续可用；将已有因子混入随机种群只是种子初始化，不等于这里的结构约束搜索。
 
-可直接使用 [config/config_runtime_warm_start.json](config/config_runtime_warm_start.json)：读取与基础配置相同的行情和 6 个 `alphas`，对准入的每个种子分别运行 3 轮进化，每个种群目标为 12 个个体、保留 1 个精英。此配置将搜索深度设为 5，以容纳 `volatility_5`，关闭独立随机公式生成。搜索仅在实际调用时执行：
+可直接使用 [config/config_runtime.json](config/config_runtime.json)：读取与基础配置相同的行情和 6 个 `alphas`，对准入的每个种子分别运行 3 轮进化，每个种群目标为 12 个个体、保留 1 个精英。此配置将搜索深度设为 5，以容纳 `volatility_5`，关闭独立随机公式生成。搜索仅在实际调用时执行：
 
 ```powershell
 # 只搜索并在内存中评价训练排名靠前的候选，打印各起点的停止原因
-python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime_warm_start.json
+python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime.json
 
 # 主入口默认执行热启动搜索、冻结候选、回放留出段并保存报告
 python vnpy/vnpy_main.py
@@ -844,12 +831,12 @@ python vnpy/vnpy_main.py
 
 当前适应度以 `|平均 Rank IC| × 覆盖率` 为基础，稳定性提供有上限的加分，节点数带来小幅复杂度惩罚；有效 IC 日期不足时得分为零。这是可调整的初始评分规则，并非最终交易收益。每个新树都经过字段、深度、节点数、回看长度及编译校验，并按结构指纹去重。留出段只在进化结束后评价训练排名靠前的候选，不参与选亲。
 
-`random_gp` 策略的第一代先读取运行配置的 `alphas` 作为种子原型：解析表达树，按 `search_space` 的字段、算子、窗口、常数、深度、节点数和回看长度校验并去重，再用训练段评分。仅 `outcome=scored` 的种子按训练分数准入；种子多于种群容量时保留分数最高的个体，同分保持配置顺序。余下名额由同样通过校验与训练评分的随机候选补齐。`run()` 返回的 `EvolutionResult` 包含种子准入明细、候选和留出段评分。现有基础配置的 `volatility_5` 表达树深度为 5，超过 `max_depth=4`，会被记录为未准入，除非调整搜索空间。
+`random_gp` 策略的第一代先读取运行配置的 `alphas` 作为种子原型：解析表达树，按 `search_space` 的字段、算子、窗口、常数、深度、节点数和回看长度校验并去重，再用训练段评分。仅 `outcome=scored` 的种子按训练分数准入；种子多于种群容量时保留分数最高的个体，同分保持配置顺序。余下名额由同样通过校验与训练评分的随机候选补齐。`run()` 返回的 `EvolutionResult` 包含种子准入明细、候选和留出段评分。当前配置允许深度为 5 的 `volatility_5`；若降低 `max_depth`，它可能无法准入。
 
-在项目目录运行下面的命令，默认用 `config_runtime_basic_alphas.json` 的沪深全市场一季度行情，产生 11 代、每代 100 个体、保留 10 个精英，合计 1000 个**新候选**：
+在项目目录运行下面的命令，使用统一配置的沪深行情，产生 11 代、每代 100 个体、保留 10 个精英，合计 1000 个**新候选**：
 
 ```powershell
-python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime_basic_alphas.json --population 100 --generations 11 --elite-size 10 --strategy random_gp
+python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime.json --population 100 --generations 11 --elite-size 10 --strategy random_gp
 ```
 
 命令行仅打印训练与留出交易日数、准入种子数、候选数和最高训练分数；遗传搜索不会创建结果目录或写入 JSON 文件。遗传进化使用同一个 `time_split.train_fraction`，训练和留出样本统计也与报告共用 `alpha_sample_diagnostics.py`。2026-10-08 框架重构后的本机试运行生成 1000 个不同结构的候选（随机 188、变异 503、交叉 309），910 个达到有效训练评分条件。该次验证样本仅 100 只股票、56 个交易日，留出段较短；结构去重也不等于经济含义去重，不能将训练排名视为可交易因子。
@@ -880,7 +867,7 @@ python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime_basi
 
 ### 2026-10-22
 
-- 整理 README 的主入口使用说明：直接运行 `vnpy/vnpy_main.py`，默认加载 `config_runtime_warm_start.json`，自动执行热启动 GP、候选冻结、留出段回放及评价。
+- 整理 README 的主入口使用说明：直接运行 `vnpy/vnpy_main.py`，当时默认加载 `config_runtime_warm_start.json`，自动执行热启动 GP、候选冻结、留出段回放及评价。
 - 补充本机项目目录、解释器使用方式、行情及种子配置、搜索空间、随机种子来源、默认进化参数，以及输出文件和停止原因的查看方法。
 - 同步“当前状态”和代码入口表。本文根据当前配置与实际调用链编写；本次只修改文档，未重新执行业务测试或金融实验。
 
@@ -962,8 +949,8 @@ python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime_basi
 
 **已完成**
 
-- 新建 `config/config_runtime_basic_alphas.json`，配置单股票、小时间范围和 6 个基础因子公式。
-- 默认配置路径指向 `config/config_runtime_basic_alphas.json`，直接运行 `vnpy_main.py` 即可加载，无需命令行参数。
+- 当时新建 `config/config_runtime_basic_alphas.json`，配置单股票、小时间范围和 6 个基础因子公式。
+- 当时默认配置路径指向该文件，直接运行 `vnpy_main.py` 即可加载，无需命令行参数。
 - `vnpy_main.py` 直接从定义文件导入 `Alpha` 和 `AlphaEngine`，便于 IDE 静态定位定义。
 - 确认 Alpha 加载流程后，移除临时配置及因子加载日志，保留原有加载逻辑。
 - 补充 IDE 启动方式、公式含义及历史窗口说明。
@@ -1028,13 +1015,12 @@ python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime_basi
 **下一步**
 - 待处理事项。
 ```
-# 示例股票池
+# 股票池配置
 
-`config/config_runtime_stock_universe.json` 提供一个包含 20 只沪市股票的固定示例股票池，名单写在 `parquet.symbols` 中，以逗号分隔。它是自选示例，并非某个指数的官方成分股；历史回放使用同一份固定名单，不反映历史成分变化。需要修改池成员时，编辑该字段，代码格式为 `SHSE.600000` 或 `SZSE.000001`，并确保 `parquet.markets` 包含相应市场。
+所有入口共用 `config/config_runtime.json` 的 `parquet.symbols`。当前固定为 10 只沪市股票；设为 `null` 时不按代码筛选，`parquet.markets` 决定读取的市场，数据也可能包含非普通股票。设置固定池时，填写逗号分隔的代码，并确保 `parquet.markets` 包含相应市场，例如 `SHSE.600000,SZSE.000001`。固定池用于截面计算时，缺少股票行情可能导致当日截面被跳过。
 
-```powershell
-python -m vnpy.vnpy_main --config config/config_runtime_stock_universe.json
+原建模配置使用的 100 只沪市股票名单如下，可复制到 `parquet.symbols`；同时设置 `parquet.markets` 为 `SHSE`。这是历史研究名单，不是指数官方成分股。
+
+```text
+SHSE.600000,SHSE.600004,SHSE.600006,SHSE.600007,SHSE.600008,SHSE.600009,SHSE.600010,SHSE.600011,SHSE.600012,SHSE.600015,SHSE.600016,SHSE.600017,SHSE.600018,SHSE.600019,SHSE.600020,SHSE.600021,SHSE.600022,SHSE.600023,SHSE.600025,SHSE.600026,SHSE.600027,SHSE.600028,SHSE.600029,SHSE.600030,SHSE.600031,SHSE.600032,SHSE.600033,SHSE.600035,SHSE.600036,SHSE.600037,SHSE.600038,SHSE.600039,SHSE.600048,SHSE.600050,SHSE.600051,SHSE.600052,SHSE.600053,SHSE.600054,SHSE.600055,SHSE.600056,SHSE.600057,SHSE.600058,SHSE.600059,SHSE.600060,SHSE.600061,SHSE.600062,SHSE.600063,SHSE.600064,SHSE.600066,SHSE.600067,SHSE.600071,SHSE.600072,SHSE.600073,SHSE.600075,SHSE.600076,SHSE.600078,SHSE.600079,SHSE.600080,SHSE.600081,SHSE.600082,SHSE.600084,SHSE.600085,SHSE.600088,SHSE.600089,SHSE.600094,SHSE.600095,SHSE.600096,SHSE.600097,SHSE.600098,SHSE.600099,SHSE.600100,SHSE.600101,SHSE.600103,SHSE.600104,SHSE.600105,SHSE.600106,SHSE.600107,SHSE.600108,SHSE.600109,SHSE.600110,SHSE.600111,SHSE.600113,SHSE.600114,SHSE.600115,SHSE.600116,SHSE.600117,SHSE.600118,SHSE.600119,SHSE.600120,SHSE.600121,SHSE.600123,SHSE.600125,SHSE.600126,SHSE.600127,SHSE.600128,SHSE.600129,SHSE.600130,SHSE.600131,SHSE.600132,SHSE.600133
 ```
-
-示例配置沿用基础配置的数据目录、时间区间和因子设置；运行前请确认本地 Parquet 数据可用。固定股票池用于截面计算时，缺少股票行情可能导致当日截面被跳过。
-

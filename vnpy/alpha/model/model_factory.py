@@ -18,14 +18,14 @@ def create_model(name: str = "linear", **parameters) -> AlphaModel:
     # 普通线性回归：学习各因子的系数，通过线性组合预测标签。
     if name == "linear":
         # 在选中该模型时才导入对应模块。
-        from .models.models_linear_regression_model import LinearRegressionModel
+        from .models.linear.linear_regression import LinearRegressionModel
 
         # **parameters 将参数字典展开为构造函数的关键字参数。
         return LinearRegressionModel(**parameters)
 
     # Lasso 回归：使用 L1 正则化，可将部分因子的系数压到 0。
     if name == "lasso":
-        from .models.models_lasso_model import LassoModel
+        from .models.linear.lasso import LassoModel
 
         return LassoModel(**parameters)
 
@@ -43,9 +43,13 @@ def create_model(name: str = "linear", **parameters) -> AlphaModel:
 
     # 岭回归和随机森林复用 SklearnModel，
     # 将 sklearn 算法包装成项目统一使用的模型接口。
-    if name in {"ridge", "random_forest"}:
+    if name == "ridge":
+        from .models.linear.ridge import create_ridge_model
+
+        return create_ridge_model(**parameters)
+
+    if name == "random_forest":
         from sklearn.ensemble import RandomForestRegressor
-        from sklearn.linear_model import Ridge
         from .models.models_sklearn_model import SklearnModel
 
         # 为随机森林补充默认参数。
@@ -60,7 +64,7 @@ def create_model(name: str = "linear", **parameters) -> AlphaModel:
         # 根据名称选择算法类，展开参数创建实例，
         # 再用 SklearnModel 衔接项目的数据读取、训练和预测接口。
         return SklearnModel(
-            (Ridge if name == "ridge" else RandomForestRegressor)(**parameters)
+            RandomForestRegressor(**parameters)
         )
 
     # 名称不属于以上六种模型时，给出明确的错误提示。

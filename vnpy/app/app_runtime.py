@@ -43,6 +43,15 @@ class ApplicationRuntime:
         """
         if config.mode != RunMode.PARQUET:
             raise ValueError("only local parquet mode is supported")
+        modeling = config.raw.get("modeling", {})
+        if not isinstance(modeling, dict) or not isinstance(modeling.get("enabled", False), bool):
+            raise ValueError("modeling must be an object with a boolean enabled flag")
+        if modeling.get("enabled", False):
+            if (not config.raw.get("history_batch", {}).get("enabled", False)
+                    or config.raw.get("genetic_search", {}).get("enabled", False)
+                    or config.raw.get("factor_pool", {}).get("enabled", False)
+                    or config.raw.get("parquet_import", {}).get("enabled", False)):
+                raise ValueError("event-driven modeling requires history_batch; disable genetic_search, factor_pool and parquet_import")
         setting = config.parquet
         from vnpy.factor.factor_pool_runtime import parse_factor_pool_config, run_pool_replay
         pool_options = parse_factor_pool_config(config.raw.get("factor_pool", {}), config.config_dir)
@@ -77,6 +86,12 @@ class ApplicationRuntime:
         if batch_options is not None:
             if alpha_engine is None:
                 raise ValueError("history batch requires at least one alpha")
+            if modeling.get("enabled", False):
+                from vnpy.alpha.modeling.modeling_event_runtime import register_model_module
+                from vnpy.factor.factor_history_batch_module import run_batch_via_events
+                register_model_module(self.module_engine, modeling)
+                return run_batch_via_events(self.module_engine, config, batch_options,
+                                            alpha_engine, raw_alphas, evaluation=evaluation)
             return run_history_batch(config, batch_options, alpha_engine, raw_alphas,
                                      module_engine=self.module_engine, evaluation=evaluation)
         if import_options.get("enabled", False):

@@ -8,7 +8,7 @@ import numpy as np
 import polars as pl
 
 from vnpy.alpha.dataset.dataset_utility import Segment
-from vnpy.alpha.model.models.models_linear_regression_model import LinearRegressionModel
+from vnpy.alpha.model.models.linear.linear_regression import LinearRegressionModel
 from vnpy.alpha.model.model_template import AlphaModel
 from vnpy.alpha.model.model_reweighter import Reweighter
 
@@ -33,22 +33,23 @@ from .modeling_backtesting import (
 
 @dataclass(slots=True)
 class TrainingResult:
+    """保存一次训练的模型、数据划分、评价和预测结果。"""
     artifact: ModelArtifact  # 训练完成后的模型产物，包含模型对象、参数配置、特征信息等，可用于后续预测
     split: DatasetSplit  # 数据集划分结果，包含训练集、验证集、测试集，记录模型训练使用的数据范围
     metrics: RegressionMetrics  # 模型评估指标，例如 MSE、RMSE、R² 等，用于衡量预测效果
     predictions: list[
         ModelPrediction
-    ]  # 模型在测试集或验证集上的预测结果，用于回测分析和误差评估
+    ]  # 最新日期的预测结果，按预测值从高到低排序
     factor_selection: FactorSelectionResult | None = (
-        None  # 因子筛选结果，记录通过 Alphalens 过滤后的有效因子及对应评价指标
+        None  # 可选因子筛选结果；未配置筛选器时为 None
     )
-    evaluations: dict[str, PredictionEvaluation] = field(default_factory=dict)
-    prediction_frames: dict[str, pl.DataFrame] = field(default_factory=dict)
-    backtest: RankingBacktestResult | None = None
+    evaluations: dict[str, PredictionEvaluation] = field(default_factory=dict)  # 验证集和测试集评价
+    prediction_frames: dict[str, pl.DataFrame] = field(default_factory=dict)  # 分段预测及测试信号
+    backtest: RankingBacktestResult | None = None  # 可选的排序策略回测结果
 
 
 class AlphaModelWorkflow:
-    """Orchestrate preparation, training, evaluation, and latest ranking."""
+    """组织因子数据准备、模型训练、评价和最新预测排序。"""
 
     def __init__(
         self,
@@ -64,6 +65,7 @@ class AlphaModelWorkflow:
         quantiles: int = 5,
         min_assets: int = 5,
     ) -> None:
+        # 因子列作为模型特征；数据构建器根据行情生成前瞻收益标签。
         self.feature_names = tuple(feature_names)
         self.builder = ForwardReturnDatasetBuilder(
             self.feature_names,
@@ -87,6 +89,7 @@ class AlphaModelWorkflow:
         self.min_assets = min_assets
 
     def run(self, observations: Sequence[FactorObservation]) -> TrainingResult:
+        """将逐条因子观测转换成表，再交给统一的表格训练入口。"""
         if not observations:
             raise ValueError("observations must not be empty")
         frame = pl.DataFrame(
@@ -112,24 +115,25 @@ class AlphaModelWorkflow:
         *,
         factor_train_end: str | None = None,
     ) -> TrainingResult:
-        """Public entry: reuse effective factors with every AlphaModel implementation.
+        """使用因子表和行情表构建样本、训练模型并生成预测。
 
-        Only train rows fit preprocessing and coefficients. Validation may guide
-        early stopping; test rows are used only after fitting. Caller-supplied
-        factors must be causal and selected without validation/test feedback.
+        预处理和模型拟合使用训练集；验证集可用于早停，测试集在拟合后评价。
+        调用方需要保证因子具有因果性，且筛选过程没有使用验证集或测试集反馈。
         """
         if (
             market["datetime"].n_unique()
             != market.select(pl.col("datetime").dt.date()).n_unique()
         ):
             raise ValueError("model workflow requires one daily snapshot per date")
+        # 按日期和股票关联因子、行情及前瞻收益标签，再按交易日切分。
+        # 切分器会剔除标签结束时间跨越下一数据集边界的样本。
         labeled = self.builder.build_frames(factors, market)
         sessions = market["datetime"].unique().sort().to_list()
         raw_split = self.splitter.split(labeled, sessions=sessions)
         if factor_train_end is not None:
             trained_until = datetime.fromisoformat(factor_train_end)
             boundary = datetime.fromisoformat(raw_split.metadata["valid_start"])
-            # Naive daily bars use exchange-local wall times.
+            # 无时区信息的日线时间按交易所当地时间处理。
             if boundary.tzinfo is None:
                 trained_until = trained_until.replace(tzinfo=None)
             elif trained_until.tzinfo is None:
@@ -140,6 +144,7 @@ class AlphaModelWorkflow:
                 )
         factor_selection = None
         if self.factor_selector is not None:
+            # 如配置了因子筛选器，只允许它查看训练集。
             factor_selection = self.factor_selector.select(
                 raw_split.train,
                 self.feature_names,
@@ -163,6 +168,7 @@ class AlphaModelWorkflow:
             )
         else:
             selected_features = self.feature_names
+        # 只用训练集拟合预处理参数，再用同一组参数转换三个数据集。
         self.preprocessor.fit(raw_split.train)
         split = DatasetSplit(
             self.preprocessor.transform(raw_split.train),
@@ -170,15 +176,15 @@ class AlphaModelWorkflow:
             self.preprocessor.transform(raw_split.test),
             raw_split.metadata,
         )
-        # Fit implementations receive no test rows, even accidentally.
-        dataset = FrameDataset(split.train, split.valid, split.test.head(0))
+        # 拟合时只传入空测试集，避免模型实现意外使用测试数据。
+        dataset = FrameDataset(split.train, split.valid, split.test.head(0), selected_features)
         if self.reweighter is None:
-            # Preserve compatibility with existing third-party AlphaModel
-            # implementations that still expose fit(dataset).
+            # 没有样本权重时，兼容只实现 fit(dataset) 的第三方模型。
             self.model.fit(dataset)  # type: ignore[arg-type]
         else:
             self.model.fit(dataset, self.reweighter)  # type: ignore[arg-type]
-        dataset = FrameDataset(split.train, split.valid, split.test)
+        # 拟合结束后恢复测试集，分别生成验证集和测试集预测及评价。
+        dataset = FrameDataset(split.train, split.valid, split.test, selected_features)
         frames, evaluations = {}, {}
         for name, segment, frame in (
             ("valid", Segment.VALID, split.valid),
@@ -194,6 +200,7 @@ class AlphaModelWorkflow:
         metrics = self.evaluator.evaluate(
             split.test["label"].to_numpy(), frames["test"]["prediction"].to_numpy()
         )
+        # 将模型、特征顺序和预处理器打包，供保存和后续预测使用。
         artifact = ModelArtifact(
             model=self.model,
             preprocessor=self.preprocessor,
@@ -204,6 +211,7 @@ class AlphaModelWorkflow:
         artifact.metadata["time_split"] = split.metadata
         artifact.metadata["preprocessing_fit"] = "train only"
         artifact.metadata["factor_train_end_exclusive"] = factor_train_end
+        artifact.metadata["training_info"] = self.model.training_info()
         inference = (
             factors.select("datetime", "vt_symbol", *selected_features)
             .filter(
@@ -213,12 +221,13 @@ class AlphaModelWorkflow:
             )
             .sort(["datetime", "vt_symbol"])
         )
-        # Keep unlabeled test-tail rows for a backtest independent of future returns.
+        # 保留测试区间末尾没有未来收益标签的行，用于生成回测信号。
         test_start = next(
             day for day in sessions if day.isoformat() == split.metadata["test_start"]
         )
         test_inference = inference.filter(pl.col("datetime") >= test_start)
         frames["test_signals"] = self._infer(test_inference, artifact)
+        # 对最新日期的有效因子生成预测，并按预测值降序排名。
         latest_date = factors["datetime"].max()
         latest = self._infer(
             inference.filter(pl.col("datetime") == latest_date), artifact
@@ -233,6 +242,7 @@ class AlphaModelWorkflow:
             )
             for rank, (day, symbol, value) in enumerate(latest.iter_rows(), 1)
         ]
+        # 只有提供回测配置时才执行排序策略回测。
         backtest = (
             backtest_ranking(market, frames["test_signals"], self.backtest_config)
             if self.backtest_config
@@ -250,11 +260,13 @@ class AlphaModelWorkflow:
         )
 
     def _infer(self, frame: pl.DataFrame, artifact: ModelArtifact) -> pl.DataFrame:
+        """使用模型产物中的预处理器和模型，对因子表生成预测。"""
         return artifact.predict_frame(frame)
 
     def _predict(
         self, dataset: FrameDataset, segment: Segment, count: int
     ) -> np.ndarray:
+        """检查模型是否为每一行返回一个有限预测值。"""
         values = np.asarray(self.model.predict(dataset, segment), dtype=float)
         if values.shape != (count,) or not np.isfinite(values).all():
             raise ValueError(

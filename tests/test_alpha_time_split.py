@@ -92,9 +92,11 @@ def test_legacy_config_is_supported_and_conflicting_settings_fail():
 
 
 def test_runtime_report_and_genetic_scorer_use_shared_eighty_percent(tmp_path):
-    source = Path(__file__).resolve().parents[1] / "config/config_runtime_basic_alphas.json"
+    source = Path(__file__).resolve().parents[1] / "config/config_runtime.json"
     raw = json.loads(source.read_text(encoding="utf-8"))
     raw["time_split"]["train_fraction"] = 0.8
+    raw["genetic_search"]["evolution"]["strategy"] = "random_gp"
+    raw["expression_iteration"]["search_space"]["max_depth"] = 4
     config_path = tmp_path / "config_runtime.json"
     config_path.write_text(json.dumps(raw), encoding="utf-8")
     runtime = load_runtime_config(config_path)
@@ -115,9 +117,11 @@ def test_runtime_report_and_genetic_scorer_use_shared_eighty_percent(tmp_path):
 
 
 def test_evolution_entrypoint_reads_shared_fraction(tmp_path, monkeypatch):
-    source = Path(__file__).resolve().parents[1] / "config/config_runtime_basic_alphas.json"
+    source = Path(__file__).resolve().parents[1] / "config/config_runtime.json"
     raw = json.loads(source.read_text(encoding="utf-8"))
     raw["time_split"]["train_fraction"] = 0.8
+    raw["genetic_search"]["evolution"]["strategy"] = "random_gp"
+    raw["expression_iteration"]["search_space"]["max_depth"] = 4
     raw["expression_iteration"]["output_root"] = str(tmp_path / "mining")
     config_path = tmp_path / "config_runtime.json"
     config_path.write_text(json.dumps(raw), encoding="utf-8")
@@ -157,9 +161,11 @@ def test_evolution_entrypoint_reads_shared_fraction(tmp_path, monkeypatch):
 def test_imported_report_reuses_runtime_boundary_even_with_old_options(
     tmp_path, monkeypatch
 ):
-    source = Path(__file__).resolve().parents[1] / "config/config_runtime_basic_alphas.json"
+    source = Path(__file__).resolve().parents[1] / "config/config_runtime.json"
     raw = json.loads(source.read_text(encoding="utf-8"))
     raw["time_split"]["train_fraction"] = 0.8
+    raw["genetic_search"]["evolution"]["strategy"] = "random_gp"
+    raw["expression_iteration"]["search_space"]["max_depth"] = 4
     config_path = tmp_path / "config_runtime.json"
     config_path.write_text(json.dumps(raw), encoding="utf-8")
     runtime = load_runtime_config(config_path)
