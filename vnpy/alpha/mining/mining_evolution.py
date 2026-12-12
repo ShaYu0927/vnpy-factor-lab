@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+import polars as pl
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from vnpy.alpha.mining.mining_config import SearchSpace, runtime_iteration_config
+from vnpy.alpha.mining.mining_config import SearchSpace
 from vnpy.alpha.mining.ga.ga_config import EvolutionConfig
 from vnpy.alpha.mining.ga.ga_engine import EvolutionEngine
 from vnpy.alpha.mining.ga.ga_warm_start import WarmStartEvolutionEngine
@@ -29,6 +30,7 @@ class EvolutionResult:
     holdout: tuple[tuple[Individual, Fitness], ...]
     pool: dict | None = None
     seed_runs: tuple[dict, ...] = ()
+    training_market: pl.DataFrame | None = None
 
 
 def run(
@@ -39,12 +41,11 @@ def run(
     """Search on training data and evaluate its leaders on holdout in memory."""
     source = Path(config_path).expanduser().resolve()
     runtime = load_runtime_config(source)
-    values = dict(runtime.raw.get("genetic_search", {}).get("evolution", {}))
-    for name, value in (("population_size", population), ("generations", generations),
-                        ("strategy", strategy), ("elite_size", elite_size)):
-        if value is not None:
-            values[name] = value
-    options = EvolutionConfig(train_fraction=runtime.time_split.train_fraction, **values)
+    overrides = {name: value for name, value in (
+        ("population_size", population), ("generations", generations),
+        ("strategy", strategy), ("elite_size", elite_size),
+    ) if value is not None}
+    options = replace(runtime.options.evolution, **overrides)
     return search(runtime, options)
 
 
@@ -56,18 +57,16 @@ def search(
     evaluate_holdout: bool = True,
     on_generation=None,
     pool_config: PoolConfig | None = None,
+    retain_training_market: bool = False,
 ) -> EvolutionResult:
     """Share the genetic engine between the CLI and the replay orchestrator."""
     if options.train_fraction != runtime.time_split.train_fraction:
         raise ValueError("genetic search must use runtime.time_split.train_fraction")
-    iteration = runtime_iteration_config(
-        runtime.raw.get("expression_iteration", {}), runtime.config_dir
-    )
+    settings = runtime.options
     if search_space is None:
         # Genetic search consumes the configured space even when independent
         # random expression generation is disabled.
-        search_space = (iteration.search_space if iteration is not None else
-                        SearchSpace(**runtime.raw.get("expression_iteration", {}).get("search_space", {})))
+        search_space = settings.search_space
     setting = runtime.parquet
     market = ParquetDataFeed(setting.root).load_frame(
         start=setting.start,
@@ -86,13 +85,10 @@ def search(
 
     # 创建评分器和遗传搜索引擎
     evaluator = FitnessEvaluator(market.frame, options, split=split)
-    seed_alphas = runtime.raw.get("alphas", [])
-    if not isinstance(seed_alphas, list):
-        raise ValueError("alphas must be a list of name/formula objects")
     engine_type = WarmStartEvolutionEngine if options.strategy == "warm_start" else EvolutionEngine
     engine = engine_type(
         search_space,
-        options, evaluator, seed_alphas=seed_alphas,
+        options, evaluator, seed_alphas=settings.alphas,
     )
 
     pool = None
@@ -124,7 +120,8 @@ def search(
     ) if evaluate_holdout else ()
     return EvolutionResult(split, candidates, tuple(engine.seed_admission), holdout,
                            pool.to_dict() if pool is not None else None,
-                           tuple(engine.seed_runs) if isinstance(engine, WarmStartEvolutionEngine) else ())
+                           tuple(engine.seed_runs) if isinstance(engine, WarmStartEvolutionEngine) else (),
+                           evaluator.training_market if retain_training_market else None)
 
 
 def main() -> None:

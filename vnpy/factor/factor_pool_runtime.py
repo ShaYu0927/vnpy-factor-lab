@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import datetime, time, timezone
 from pathlib import Path
 import tempfile
@@ -14,58 +13,22 @@ from vnpy.alpha.alpha_engine import AlphaEngine
 from vnpy.alpha.alpha_formula import Alpha
 from vnpy.alpha.alpha_pool import FrozenAlphaPool
 from vnpy.alpha.mining.mining_workflow import _write_json
+from vnpy.config.config_workflow_options import (
+    PoolReplayConfig,
+    parse_factor_pool_config as parse_factor_pool_config,
+    validate_pool_replay,
+)
 
 if TYPE_CHECKING:
-    from vnpy.config.config_runtime_config import ParquetConfig, RuntimeConfig
-
-
-@dataclass(frozen=True)
-class PoolReplayConfig:
-    path: Path
-    name: str
-    output_root: Path
-
-
-def parse_factor_pool_config(raw: object, config_dir: Path) -> PoolReplayConfig | None:
-    if not isinstance(raw, dict):
-        raise ValueError("factor_pool must be an object")
-    enabled = raw.get("enabled", False)
-    if not isinstance(enabled, bool):
-        raise ValueError("factor_pool.enabled must be a boolean")
-    if not enabled:
-        return None
-    if set(raw) - {"enabled", "path", "name", "output_root"}:
-        raise ValueError("unknown factor_pool option")
-    path = raw.get("path")
-    name = raw.get("name", "synergy_score")
-    root = raw.get("output_root", "../data/alpha_pool_replay")
-    for key, value in (("path", path), ("output_root", root)):
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"factor_pool.{key} must be a nonempty path")
-    if not isinstance(name, str) or not name.isidentifier() or name in {"datetime", "vt_symbol"}:
-        raise ValueError("factor_pool.name must be an identifier that does not shadow index columns")
-
-    def resolve(value: str) -> Path:
-        target = Path(value).expanduser()
-        return (target if target.is_absolute() else config_dir / target).resolve()
-
-    return PoolReplayConfig(resolve(path), name, resolve(root))
-
-
-def validate_pool_replay(raw: dict, setting: ParquetConfig) -> None:
-    for branch in ("genetic_search", "expression_iteration", "history_batch", "parquet_import", "factor_evaluation"):
-        if raw.get(branch, {}).get("enabled", False):
-            raise ValueError(f"factor_pool requires frozen replay; disable {branch}.enabled")
-    if setting.frequency != "1d":
-        raise ValueError("factor_pool requires daily bars")
-    if not setting.symbols or not setting.symbols.strip():
-        raise ValueError("factor_pool requires an explicit parquet.symbols universe")
+    from vnpy.config.config_runtime_config import RuntimeConfig
 
 
 def run_pool_replay(runtime: RuntimeConfig, options: PoolReplayConfig, *, replay: Callable[..., dict]) -> dict:
-    validate_pool_replay(runtime.raw, runtime.parquet)
+    settings = runtime.options
+    if settings.factor_pool != options:
+        validate_pool_replay(runtime.raw, runtime.parquet)
     pool = FrozenAlphaPool.load(options.path)
-    definitions = pool.merge_definitions(tuple(Alpha(**item) for item in runtime.raw.get("alphas", [])))
+    definitions = pool.merge_definitions(tuple(Alpha(**item) for item in settings.alphas))
     engine = AlphaEngine(definitions)
     if options.name in {item.name for item in engine.definitions}:
         raise ValueError("factor_pool.name conflicts with a registered factor")

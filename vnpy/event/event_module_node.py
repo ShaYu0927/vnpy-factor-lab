@@ -78,9 +78,14 @@ class ModuleNode:
             if self._thread and self._thread.is_alive():
                 return not self._stop_event.is_set()
             self._stop_event.clear()
-            self._thread = Thread(target=self._run, name=f"Module-{self.name}", daemon=True)
+            thread = Thread(target=self._run, name=f"Module-{self.name}", daemon=True)
+            try:
+                thread.start()
+            except Exception as exc:
+                self._stop_event.set()
+                raise RuntimeError(f"could not start module thread: {self.name}") from exc
+            self._thread = thread
             self._started = True
-            self._thread.start()
             return True
 
     def stop(self, *, timeout: float = 3.0, close: bool = False) -> bool:

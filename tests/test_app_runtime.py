@@ -1,11 +1,14 @@
 """Validate workflow dispatch, engine isolation, and application shutdown."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
+from threading import Thread
 
 import polars as pl
 import pytest
 
 from vnpy import vnpy_main
+from vnpy.app.app_env import env
 from vnpy.app.app_runtime import ApplicationRuntime
 from vnpy.config.config_runtime_config import ParquetConfig, RunMode, RuntimeConfig
 from vnpy.datafeed.datafeed_data_market_module import get_market_store, load_market_snapshot
@@ -106,6 +109,50 @@ def test_replay_preserves_the_applications_market_service(config):
         assert reused.snapshot.snapshot_id == loaded.snapshot.snapshot_id
 
 
+@pytest.mark.parametrize(("failure", "message"), [
+    ("register", "could not register replay module: strategy"),
+    ("start", "could not start replay module: factor"),
+    ("thread", "could not start module thread: factor"),
+])
+def test_replay_rolls_back_partial_startup_and_can_retry(config, monkeypatch, failure, message):
+    with ApplicationRuntime() as application:
+        engine = application.module_engine
+        snapshot = load_market_snapshot(engine, config.parquet).snapshot
+        register = engine.register_module
+        start = engine.start_module
+        thread_start = Thread.start
+
+        def register_module(name, *args, **kwargs):
+            if name == "strategy" and failure == "register":
+                return False
+            return register(name, *args, **kwargs)
+
+        def start_module(name):
+            if name == "factor":
+                assert engine.is_module_started("strategy")
+                if failure == "start":
+                    return False
+            return start(name)
+
+        def start_thread(thread):
+            if thread.name == "Module-factor" and failure == "thread":
+                raise RuntimeError("failed to create test worker")
+            return thread_start(thread)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(engine, "register_module", register_module)
+            patch.setattr(engine, "start_module", start_module)
+            patch.setattr(Thread, "start", start_thread)
+            with pytest.raises(RuntimeError, match=message):
+                application.run(config)
+
+        assert not engine.module_exists("factor")
+        assert not engine.module_exists("strategy")
+        assert engine.is_module_started("market")
+        assert get_market_store(engine).snapshot().snapshot_id == snapshot.snapshot_id
+        assert application.run(config)["strategy_samples"] == 6
+
+
 def test_replay_worker_error_propagates_and_application_releases_market(config, monkeypatch):
     def fail(self, event):
         raise ValueError("factor failed for test")
@@ -128,6 +175,13 @@ def test_entrypoint_loads_config_and_delegates_to_runtime(config, monkeypatch):
     original = ApplicationRuntime.run
 
     def capture(self, runtime):
+        assert env.config is runtime
+        assert env.config.parquet.start == config.parquet.start
+        assert env.config.options.genetic_search is None
+        assert env.config.options.evolution.population_size == 12
+        assert env.settings.genetic_search.enabled is False
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            assert workers.submit(lambda: env.settings.genetic_search.evolution.population_size).result() == 12
         result.append(original(self, runtime))
 
     monkeypatch.setattr(ApplicationRuntime, "run", capture)
@@ -137,12 +191,34 @@ def test_entrypoint_loads_config_and_delegates_to_runtime(config, monkeypatch):
         "mode": "parquet",
         "parquet": {"root": config.parquet.root, "start": config.parquet.start,
                     "end": config.parquet.end, "markets": "SHSE"},
+        "genetic_search": {"enabled": False, "evolution": {"population_size": 12}},
         "alphas": config.raw["alphas"],
     }), encoding="utf-8")
     vnpy_main.main(path)
     assert len(result) == 1
     assert result[0]["bars"] == 6
     assert result[0]["strategy_samples"] == 6
+    with pytest.raises(RuntimeError, match="not active"):
+        _ = env.config
+
+
+def test_runtime_environment_exposes_a_readonly_snapshot_and_clears_after_failure(config):
+    with pytest.raises(ValueError, match="workflow failed"), env.activate(config):
+        settings = env.settings
+        assert settings.alphas[0].name == "price"
+        with pytest.raises(AttributeError, match="read-only"):
+            settings.alphas[0].name = "other"
+        with pytest.raises(AttributeError):
+            _ = settings.missing
+        with pytest.raises(RuntimeError, match="already active"), env.activate(config):
+            pass
+        config.raw["alphas"][0]["name"] = "other"
+        assert settings.alphas[0].name == "price"
+        raise ValueError("workflow failed")
+    with pytest.raises(RuntimeError, match="not active"):
+        _ = env.settings
+    with env.activate(config):
+        assert env.settings.alphas[0].name == "other"
 
 
 def test_entrypoint_stops_logging_when_configuration_is_invalid(tmp_path, monkeypatch):

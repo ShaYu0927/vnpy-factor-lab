@@ -30,6 +30,17 @@ def test_downloader_frame_and_replay(tmp_path):
     assert bars[0].volume == 100
 
 
+def test_downloader_direct_raw_files(tmp_path):
+    write_stock(tmp_path, "provider", "600000.SH", [date(2026, 5, 1)])
+    (tmp_path / "raw" / "provider" / "600000.SH.parquet").rename(
+        tmp_path / "raw" / "600000.SH.parquet"
+    )
+    feed = ParquetDataFeed(tmp_path)
+    frame = feed.load_frame(start="2026-01-01", end="2026-12-31", symbols="SHSE.600000")
+    assert frame.height == 1
+    assert list(feed.iter_history(start="2026-01-01", end="2026-12-31", symbols="SHSE.600000"))[0].symbol == "SHSE.600000"
+
+
 def test_downloader_missing_and_ambiguous_files(tmp_path):
     write_stock(tmp_path, "eastmoney", "600000.SH", [date(2026, 5, 1)])
     feed = ParquetDataFeed(tmp_path)

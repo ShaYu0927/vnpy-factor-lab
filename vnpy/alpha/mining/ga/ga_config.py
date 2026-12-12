@@ -36,8 +36,19 @@ class EvolutionConfig:
     strategy: str = "random_gp"
     point_mutation_probability: float = 0.55
     crossover_probability: float = 0.45
+    # 每个 warm-start 种子最多评价的剪枝候选数；0 表示关闭。
+    pruning_max_evaluations: int = 0
+    pruning_max_ic_loss: float = 0.005
 
     def __post_init__(self) -> None:
+        if (isinstance(self.pruning_max_evaluations, bool)
+                or not isinstance(self.pruning_max_evaluations, int)
+                or self.pruning_max_evaluations < 0):
+            raise ValueError("pruning_max_evaluations must be a nonnegative integer")
+        if (isinstance(self.pruning_max_ic_loss, bool)
+                or not isinstance(self.pruning_max_ic_loss, (int, float))
+                or not isfinite(self.pruning_max_ic_loss) or self.pruning_max_ic_loss < 0):
+            raise ValueError("pruning_max_ic_loss must be a nonnegative finite number")
         if not isinstance(self.strategy, str) or self.strategy not in {"random_gp", "warm_start"}:
             raise ValueError("strategy must be random_gp or warm_start")
         for name in ("point_mutation_probability", "crossover_probability"):
@@ -67,3 +78,15 @@ class EvolutionConfig:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or value < 0:
                 raise ValueError(f"{name} must be a nonnegative finite number")
+
+
+def parse_evolution_config(raw: object, *, train_fraction: float) -> EvolutionConfig:
+    """Apply the shared time split to the configured GP parameters."""
+    if not isinstance(raw, dict):
+        raise ValueError("genetic_search.evolution must be an object")
+    if "train_fraction" in raw:
+        raise ValueError("use time_split.train_fraction for genetic search")
+    try:
+        return EvolutionConfig(train_fraction=train_fraction, **raw)
+    except TypeError as exc:
+        raise ValueError(f"invalid genetic_search.evolution: {exc}") from exc

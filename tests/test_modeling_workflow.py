@@ -25,7 +25,7 @@ from vnpy.alpha.modeling.modeling_dataset import (
 )
 from vnpy.alpha.modeling.modeling_evaluation import evaluate_predictions
 from vnpy.alpha.modeling.modeling_experiment import demo_frames, run_experiment
-from vnpy.alpha.modeling.modeling_workflow import AlphaModelWorkflow
+from vnpy.alpha.modeling.modeling_workflow import AlphaModelWorkflow, TrainingConfig
 
 
 def workflow(model=None, **kwargs):
@@ -91,11 +91,7 @@ def test_label_boundaries_and_preprocessor_fit_only_training():
     np.testing.assert_allclose(
         result.artifact.model.model.coef_, rerun.artifact.model.model.coef_
     )
-    assert (
-        result.prediction_frames["test_signals"]["datetime"].max()
-        == market["datetime"].max()
-    )
-    assert result.prediction_frames["test"]["datetime"].max() < market["datetime"].max()
+    assert not hasattr(result, "prediction_frames")
 
 
 @pytest.mark.parametrize(
@@ -136,8 +132,7 @@ def test_algorithms_share_workflow_and_saved_inference(tmp_path, name):
         "factor_2",
         "label",
     ]
-    assert set(result.evaluations) == {"valid", "test"}
-    assert np.isfinite(result.metrics.mse)
+    assert result.artifact.feature_names == ("factor_1", "factor_2")
     path = tmp_path / f"{name}.pkl"
     result.artifact.save(path)
     restored = ModelArtifact.load(path)
@@ -180,11 +175,34 @@ class CustomModel(AlphaModel):
 def test_custom_model_uses_public_predict_for_latest_and_history():
     factors, market = demo_frames()
     result = workflow(CustomModel()).run_frames(factors, market)
-    assert len(result.predictions) == 12
-    assert (
-        result.predictions[0].predicted_return
-        >= result.predictions[-1].predicted_return
+    latest = factors.filter(pl.col("datetime") == factors["datetime"].max())
+    assert result.artifact.predict_frame(latest).height == 12
+
+
+def test_repeated_training_keeps_previous_artifact_independent():
+    factors, market = demo_frames()
+    common = workflow()
+    first = common.train_frames(factors, market)
+    before = first.artifact.predict_frame(factors)
+    changed = factors.with_columns((pl.col("factor_1") * 3 + 7).alias("factor_1"))
+    second = common.train_frames(changed, market)
+    assert first.artifact.model is not second.artifact.model
+    assert first.artifact.preprocessor is not second.artifact.preprocessor
+    assert first.artifact.predict_frame(factors).equals(before)
+    assert first.artifact.preprocessor.means != second.artifact.preprocessor.means
+
+
+def test_training_only_and_grouped_configuration():
+    factors, market = demo_frames()
+    common = AlphaModelWorkflow(
+        ["factor_1", "factor_2"],
+        training_config=TrainingConfig(horizon=2, standardize=True),
+        model_factory=CustomModel,
     )
+    training = common.train_frames(factors, market)
+    assert training.split.train.height > 0
+    assert not hasattr(training, "backtest")
+    assert common.run_frames(factors, market).artifact.feature_names == training.artifact.feature_names
 
 
 def test_pool_provenance_cannot_include_validation_or_test():
@@ -285,15 +303,10 @@ def test_experiment_writes_reviewable_results_and_failure_manifest(tmp_path):
     for name in (
         "model.pkl",
         "split.json",
-        "metrics.json",
-        "predictions_test.parquet",
-        "daily_ic_test.csv",
-        "group_returns_test.csv",
-        "portfolio_daily.csv",
-        "trades.csv",
-        "latest_ranking.csv",
     ):
         assert (output / name).is_file()
+    assert not (output / "metrics.json").exists()
+    assert not (output / "portfolio_daily.csv").exists()
     with pytest.raises(ValueError, match="unknown model"):
         run_experiment(
             config, demo=True, model_name="bad", output_root=tmp_path / "failed"

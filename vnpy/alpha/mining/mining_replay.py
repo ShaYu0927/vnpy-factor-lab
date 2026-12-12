@@ -3,76 +3,54 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
+import polars as pl
 
 from vnpy.alpha.alpha_engine import AlphaEngine
 from vnpy.alpha.alpha_formula import Alpha
-from vnpy.alpha.alpha_time_split import TimeSplitConfig
-from vnpy.alpha.mining.ga.ga_config import EvolutionConfig
 from vnpy.alpha.mining.ga.ga_population import Individual
-from vnpy.alpha.mining.mining_config import SearchSpace, positive_int
 from vnpy.alpha.mining.mining_evolution import search
+from vnpy.alpha.mining.mining_diversity import TrainingDiversity
 from vnpy.alpha.mining.mining_schema import tree_fingerprint
 from vnpy.alpha.mining.mining_workflow import _write_json
 from vnpy.common.common_logger import get_logger
 from vnpy.config.config_runtime_config import RuntimeConfig
+from vnpy.config.config_workflow_options import (
+    GeneticReplayConfig,
+    parse_genetic_replay_config as parse_genetic_replay_config,
+)
 
 
-@dataclass(frozen=True)
-class GeneticReplayConfig:
-    evolution: EvolutionConfig
-    select_top: int
-    output_root: str
-
-
-def parse_genetic_replay_config(raw: object, config_dir: Path, time_split: TimeSplitConfig,) -> GeneticReplayConfig | None:
-    if not isinstance(raw, dict):
-        raise ValueError("genetic_search must be an object")
-    enabled = raw.get("enabled", False)
-    if not isinstance(enabled, bool):
-        raise ValueError("genetic_search.enabled must be a boolean")
-    if not enabled:
-        return None
-    if set(raw) - {"enabled", "evolution", "select_top", "output_root"}:
-        raise ValueError("unknown genetic_search option")
-    values = raw.get("evolution", {})
-    if not isinstance(values, dict):
-        raise ValueError("genetic_search.evolution must be an object")
-    if "train_fraction" in values:
-        raise ValueError("use time_split.train_fraction for genetic search")
-    try:
-        evolution = EvolutionConfig(train_fraction=time_split.train_fraction, **values)
-    except TypeError as exc:
-        raise ValueError(f"invalid genetic_search.evolution: {exc}") from exc
-    select_top = raw.get("select_top", 5)
-    positive_int("genetic_search.select_top", select_top)
-    output = raw.get("output_root", "../data/alpha_evolution")
-    if not isinstance(output, str) or not output.strip():
-        raise ValueError("genetic_search.output_root must be a nonempty path")
-    root = Path(output).expanduser()
-    if not root.is_absolute():
-        root = config_dir / root
-    return GeneticReplayConfig(evolution, select_top, str(root.resolve()))
-
-
-def select_replay_alphas(candidates: tuple[Individual, ...], fixed: tuple[Alpha, ...], select_top: int,) -> tuple[tuple[Alpha, ...], list[dict]]:
+def select_replay_alphas(candidates: tuple[Individual, ...], fixed: tuple[Alpha, ...], select_top: int, *, diversity: TrainingDiversity | None = None, threshold: float = 0.9, audit: list[dict] | None = None,) -> tuple[tuple[Alpha, ...], list[dict]]:
     """Use training fitness alone; retain its direction in each exported formula."""
     fingerprints = {tree_fingerprint(alpha.parse()) for alpha in fixed}
     names = {alpha.name for alpha in fixed}
     selected = []
     records = []
-    for item in sorted(
-        candidates, key=lambda item: (-item.fitness.score, item.candidate.fingerprint),
-    ):
+    for item in sorted(candidates, key=lambda item: (-item.fitness.score, item.candidate.fingerprint),):
         fitness = item.fitness
         if fitness.outcome != "scored" or fitness.score <= 0 or fitness.direction not in {-1, 1}:
             continue
         if item.candidate.fingerprint in fingerprints:
             continue
         alpha = item.candidate.to_alpha()
+        values = None
+        similarity, closest, days = None, None, 0
+        if diversity is not None:
+            try:
+                values = diversity.calculate(alpha)
+                similarity, closest, days = diversity.compare(values)
+            except (ValueError, pl.exceptions.PolarsError) as exc:
+                if audit is not None:
+                    audit.append({"formula": alpha.formula, "reason": "calculation_error", "error": str(exc)})
+                continue
+            if similarity is None or similarity >= threshold:
+                if audit is not None:
+                    audit.append({"formula": alpha.formula, "reason": "insufficient_overlap" if similarity is None else "correlated", "closest": closest, "absolute_correlation": similarity, "days": days})
+                continue
         if fitness.direction == -1:
             alpha = Alpha(alpha.name, f"0 - ({alpha.formula})")
         if alpha.name in names:
@@ -80,12 +58,15 @@ def select_replay_alphas(candidates: tuple[Individual, ...], fixed: tuple[Alpha,
         names.add(alpha.name)
         fingerprints.add(item.candidate.fingerprint)
         selected.append(alpha)
+        if diversity is not None:
+            diversity.add(alpha.name, values)
         records.append({
             "name": alpha.name, "formula": alpha.formula,
             "source_formula": item.candidate.formula,
             "fingerprint": item.candidate.fingerprint,
             "origin": item.origin, "parents": list(item.parents),
             "generation": item.candidate.batch, "training": asdict(fitness),
+            **({"diversity": {"closest": closest, "absolute_correlation": similarity, "days": days}} if diversity is not None else {}),
         })
         if len(selected) == select_top:
             break
@@ -98,14 +79,11 @@ def select_replay_alphas(candidates: tuple[Individual, ...], fixed: tuple[Alpha,
 
 def run_genetic_replay(runtime: RuntimeConfig, options: GeneticReplayConfig, *, replay: Callable[..., dict],) -> dict:
     """Search, persist frozen formulas, warm up and publish only holdout samples."""
-    raw = runtime.raw.get("alphas", [])
-    if not isinstance(raw, list) or any(not isinstance(item, dict) for item in raw):
-        raise ValueError("alphas must be a list of name/formula objects")
-    fixed = tuple(Alpha(**item) for item in raw)
+    runtime = runtime.prepared()
+    fixed = tuple(Alpha(**item) for item in runtime.options.alphas)
     fixed_engine = AlphaEngine(fixed)
     if fixed_engine.requires_cross_section and not (runtime.parquet.symbols or "").strip():
         raise ValueError("cross-sectional replay requires an explicit parquet.symbols universe")
-    space = SearchSpace(**runtime.raw.get("expression_iteration", {}).get("search_space", {}))
     logger = get_logger("main.genetic_replay")
     root = Path(options.output_root)
     root.mkdir(parents=True, exist_ok=True)
@@ -120,24 +98,46 @@ def run_genetic_replay(runtime: RuntimeConfig, options: GeneticReplayConfig, *, 
     }
     _write_json(output / "manifest.json", manifest)
 
+    known_candidates: dict[str, Individual] = {}
+
     def progress(generation: int, created: list[Individual], summary: dict) -> None:
-        logger.info("[genetic/generation] %s", summary)
-        _write_json(output / f"generation_{generation:03d}.json", {
-            "summary": summary, "candidates": [item.record() for item in created],
-        })
+        from vnpy.alpha.expression.expression_tree_format import describe_changes, format_tree
+
+        visible_summary = {key: value for key, value in summary.items() if key != "random_state"}
+        logger.info("[genetic/generation] %s", visible_summary)
+        for item in created:
+            parents = [known_candidates.get(key) for key in item.parents]
+            parent_lines = [
+                f"父代{index}: {parent.candidate.formula if parent else '未记录公式'} (标识={key})"
+                for index, (key, parent) in enumerate(zip(item.parents, parents), 1)
+            ]
+            changes = describe_changes(parents[0].candidate.tree, item.candidate.tree) if parents and parents[0] else []
+            logger.info(
+                "[遗传候选] 种子=%s 代数=%s 来源=%s 标识=%s 训练评分=%s\n%s\n子代公式: %s\n相对父代1的变化: %s\n表达树:\n%s",
+                item.seed_name or "—", summary.get("generation"), item.origin,
+                item.candidate.fingerprint, item.fitness.score,
+                "\n".join(parent_lines) if parent_lines else "无父代（种子或随机生成）",
+                item.candidate.formula, "; ".join(changes) if changes else "无变化或无可比较父代",
+                format_tree(item.candidate.tree),
+            )
+            known_candidates[item.candidate.fingerprint] = item
 
     try:
         result = search(
-            runtime, options.evolution, search_space=space,
+            runtime, options.evolution,
             evaluate_holdout=False, on_generation=progress,
+            retain_training_market=options.diversity_threshold is not None,
         )
-        definitions, selected = select_replay_alphas(result.candidates, fixed, options.select_top)
+        audit = []
+        diversity = TrainingDiversity(result.training_market, min_assets=options.evolution.min_assets, min_days=options.evolution.min_days) if result.training_market is not None else None
+        definitions, selected = select_replay_alphas(result.candidates, fixed, options.select_top, diversity=diversity, threshold=options.diversity_threshold or 0.9, audit=audit)
         alphas = [{"name": alpha.name, "formula": alpha.formula} for alpha in definitions]
         manifest.update(
             status="replaying", time_split=result.split.as_dict(),
             candidates=len(result.candidates), selected=selected,
             seed_admission=list(result.seed_admission),
             seed_runs=list(result.seed_runs),
+            diversity={"enabled": diversity is not None, "max_correlation": options.diversity_threshold, "rejected": audit},
         )
         _write_json(output / "alphas.selected.json", {
             "alphas": alphas, "selected": selected, "time_split": result.split.as_dict(),
@@ -157,11 +157,7 @@ def run_genetic_replay(runtime: RuntimeConfig, options: GeneticReplayConfig, *, 
             "replay": replay_result,
         }
         response["genetic_search"]["seed_runs"] = list(result.seed_runs)
-        from vnpy.alpha.modeling.modeling_evaluation_config import parse_evaluation_config
-        evaluation = parse_evaluation_config(
-            runtime.raw.get("factor_evaluation", {}), runtime.config_dir,
-            time_split=runtime.time_split,
-        )
+        evaluation = runtime.options.factor_evaluation
         if evaluation is not None:
             from vnpy.alpha.modeling.modeling_runtime_evaluation import run_factor_evaluation
             response["evaluation"] = run_factor_evaluation(

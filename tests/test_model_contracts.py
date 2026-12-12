@@ -25,7 +25,7 @@ def frames():
     return FrameDataset(frame[:8], frame[8:10], frame[10:], ["factor_a", "factor_b"])
 
 
-@pytest.mark.parametrize("name", ["linear", "ridge", "random_forest", "lightgbm"])
+@pytest.mark.parametrize("name", ["linear", "lasso", "ridge", "random_forest", "lightgbm"])
 def test_models_use_declared_features_and_support_weights(name):
     options = {"random_forest": {"n_estimators": 3, "random_state": 42},
                "lightgbm": {"num_boost_round": 3, "early_stopping_rounds": 2,
@@ -63,7 +63,7 @@ def test_lightgbm_fixed_rounds_do_not_require_validation_data():
     assert len(model.predict(data, Segment.TEST)) == 2
 
 
-@pytest.mark.parametrize("name", ["linear", "ridge"])
+@pytest.mark.parametrize("name", ["linear", "lasso", "ridge"])
 def test_sample_weights_change_fit(name):
     data = frames()
     train = data.frames[Segment.TRAIN].with_columns(

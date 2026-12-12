@@ -69,6 +69,8 @@ def test_model_module_sends_correlated_failure_event():
 
 def test_history_batch_runs_model_via_events_and_saves_artifact(tmp_path, monkeypatch):
     from types import SimpleNamespace
+    from pathlib import Path
+    import polars as pl
     from vnpy.config.config_runtime_config import ParquetConfig
     from vnpy.factor.factor_history_batch import HistoryBatchConfig
     from vnpy.factor.factor_history_batch_module import run_batch_via_events
@@ -97,7 +99,31 @@ def test_history_batch_runs_model_via_events_and_saves_artifact(tmp_path, monkey
         assert not any(kind == EventType.MODEL_TRAIN_REQUEST for _, kind, _ in posted)
         assert summary["model"]["name"] == "linear"
         assert ModelArtifact.load(summary["model"]["artifact"]).model.training_info()["fitted"]
+        predictions = pl.read_parquet(summary["model"]["predictions"])
+        assert predictions.height == factors.height
+        assert set(predictions["segment"].unique()) == {"train", "valid", "test"}
+        assert predictions["datetime"].max() == factors["datetime"].max()
+        assert predictions["prediction"].is_finite().all()
+        assert (Path(summary["output"]) / "predictions.csv").exists()
         assert engine.module_exists("model")
+    finally:
+        engine.stop_all()
+
+
+def test_factor_selection_boundary_reaches_model_worker():
+    engine = ModuleEngine()
+    factors, market = demo_frames()
+    try:
+        register_model_module(engine, {"model": {"name": "linear"}})
+        with ModelResultReceiver(engine, timeout=30) as receiver:
+            event = EngineEvent(EventType.FACTOR_BATCH_READY, {
+                "factors": factors, "market": market, "response_target": receiver.name,
+                "factor_train_end": "2099-01-01T00:00:00",
+            }, source="factor")
+            assert engine.post_event("model", event)
+            with pytest.raises(RuntimeError, match="model training failed") as error:
+                receiver.wait(event.event_id)
+            assert "factor selection used data beyond" in str(error.value.__cause__)
     finally:
         engine.stop_all()
 
@@ -114,6 +140,7 @@ def test_runtime_rejects_unsupported_event_model_source(tmp_path):
 
 
 def test_application_starts_model_before_factor_calculation(tmp_path, monkeypatch):
+    import polars as pl
     from types import SimpleNamespace
     from vnpy.app.app_runtime import ApplicationRuntime
     from vnpy.config.config_runtime_config import ParquetConfig, RuntimeConfig, RunMode
@@ -123,7 +150,7 @@ def test_application_starts_model_before_factor_calculation(tmp_path, monkeypatc
     monkeypatch.setattr("vnpy.factor.factor_history_batch.load_market_snapshot",
                         lambda *args: SimpleNamespace(snapshot=snapshot, reused=False))
     monkeypatch.setattr("vnpy.alpha.mining.mining_runtime.prepare_runtime_alphas",
-                        lambda config: SimpleNamespace(as_config=lambda: [{"name": "factor_1"}],
+                        lambda config: SimpleNamespace(as_config=lambda: [{"name": "factor_1", "formula": "close"}],
                                                        definitions=["factor_1"]))
     config = RuntimeConfig(
         RunMode.PARQUET, ParquetConfig(root=str(tmp_path), start="2025-01-01", end="2025-04-30"),
@@ -147,6 +174,7 @@ def test_application_starts_model_before_factor_calculation(tmp_path, monkeypatc
         monkeypatch.setattr("vnpy.app.app_runtime.AlphaEngine",
                             lambda definitions: SimpleNamespace(definitions=definitions, calculate_parallel=calculate))
         summary = application.run(config)
+        assert pl.read_parquet(summary["factor_file"]).equals(factors)
         assert summary["model"]["name"] == "linear"
         request = ("factor_batch", EventType.FACTOR_BATCH_REQUEST, "application")
         ready = ("model", EventType.FACTOR_BATCH_READY, "factor_batch")

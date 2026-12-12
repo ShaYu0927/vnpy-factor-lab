@@ -6,6 +6,20 @@ from vnpy.alpha.expression.expression_parser import ExpressionParser
 from vnpy.alpha.expression.expression_node import Node
 
 
+def enabled_alpha_records(raw: object) -> list[dict]:
+    """Return active definitions, allowing drafts to remain in the config."""
+    if not isinstance(raw, list) or any(not isinstance(item, dict) for item in raw):
+        raise ValueError("alphas must be a list of name/formula objects")
+    active = []
+    for item in raw:
+        enabled = item.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise ValueError("alpha enabled must be a boolean")
+        if enabled:
+            active.append({key: value for key, value in item.items() if key != "enabled"})
+    return active
+
+
 @dataclass(frozen=True, slots=True)
 class Alpha:
     """Immutable name and formula for one observable Alpha feature."""

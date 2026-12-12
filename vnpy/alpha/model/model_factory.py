@@ -48,6 +48,11 @@ def create_model(name: str = "linear", **parameters) -> AlphaModel:
 
         return create_ridge_model(**parameters)
 
+    if name == "ridge_custom":
+        from .models.ridge_custom.ridge import CustomRidgeModel
+
+        return CustomRidgeModel(**parameters)
+
     if name == "random_forest":
         from sklearn.ensemble import RandomForestRegressor
         from .models.models_sklearn_model import SklearnModel
@@ -69,5 +74,5 @@ def create_model(name: str = "linear", **parameters) -> AlphaModel:
 
     # 名称不属于以上六种模型时，给出明确的错误提示。
     raise ValueError(
-        f"unknown model {name!r}; use linear, lasso, ridge, random_forest, lightgbm or mlp"
+        f"unknown model {name!r}; use linear, lasso, ridge, ridge_custom, random_forest, lightgbm or mlp"
     )

@@ -8,11 +8,16 @@ from .modeling_service import (
     ModelTrainingService,
     training_request_from_event,
     frame_training_request_from_event,
-    FrameTrainingRequest,
 )
 
 class ModelModule(BaseModule):
-    """Event adapter around the synchronous alpha-modeling workflow."""
+    """
+    模型训练的事件适配模块。
+
+    接收训练请求或因子批次就绪事件，将事件数据转换为训练请求，
+    交给训练服务同步执行，并保存状态、回传成功或失败事件。
+    具体的数据准备和模型训练逻辑由训练服务负责。
+    """
 
     def handle(self, event: EngineEvent) -> None:
         if event.event_type not in (EventType.MODEL_TRAIN_REQUEST, EventType.FACTOR_BATCH_READY):
@@ -51,21 +56,6 @@ class ModelModule(BaseModule):
                 event_type=EventType.MODEL_TRAINED,
                 symbol=event.symbol,
                 data={"result": result, "request_id": event.event_id},
-            )
-
-        signal_target = event.get("signal_target")
-        if signal_target and result.predictions:
-            self.post(
-                target=signal_target,
-                event_type=EventType.ALPHA_SIGNAL,
-                symbol=event.symbol,
-                data={
-                    "predictions": result.predictions,
-                    "selected_features": (result.artifact.feature_names
-                                          if isinstance(request, FrameTrainingRequest)
-                                          else result.selected_features),
-                    "request_id": event.event_id,
-                },
             )
 
     @property

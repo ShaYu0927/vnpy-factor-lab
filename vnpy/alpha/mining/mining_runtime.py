@@ -9,7 +9,6 @@ from vnpy.alpha.alpha_formula import Alpha
 from vnpy.common.common_logger import get_logger
 from vnpy.config.config_runtime_config import RuntimeConfig
 
-from .mining_config import runtime_iteration_config
 from .mining_schema import GenerationBatch, tree_fingerprint
 from .mining_workflow import _write_json, run_expression_iteration
 
@@ -26,16 +25,14 @@ class RuntimeAlphas:
 
 def prepare_runtime_alphas(config: RuntimeConfig) -> RuntimeAlphas:
     """Generate once before data processing and pass the same formulas to import/replay."""
-    raw = config.raw.get("alphas", [])
-    if not isinstance(raw, list) or any(not isinstance(item, dict) for item in raw):
-        raise ValueError("alphas must be a list of name/formula objects")
-    fixed = tuple(Alpha(**item) for item in raw)
+    settings = config.options
+    fixed = tuple(Alpha(**item) for item in settings.alphas)
     if len({item.name for item in fixed}) != len(fixed):
         raise ValueError("alpha names must be unique")
     # Validate fixed trees before producing any generation artifacts.
     from vnpy.alpha.alpha_engine import AlphaEngine
     AlphaEngine(fixed)
-    options = runtime_iteration_config(config.raw.get("expression_iteration", {}), config.config_dir)
+    options = settings.expression_iteration
     if options is None:
         return RuntimeAlphas(fixed)
 

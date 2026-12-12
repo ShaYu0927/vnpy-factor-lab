@@ -16,16 +16,13 @@ class RestrictedCrossover:
         if structure_signature(left) != structure_signature(right):
             return None
         donors = dict(_nodes(right))
-        sites = [(path, donors[path]) for path, node in _nodes(left)
-                 if path and node != donors[path]
-                 and structure_signature(node) == structure_signature(donors[path])]
-        if not sites:
-            return None
-        path, donor = self.random.choice(sites)
-        child = _replace(left, path, donor)
-        if child == left or child == right:
-            return None
-        return child
+        sites = [path for path, node in _nodes(left) if path and node != donors[path]]
+        self.random.shuffle(sites)
+        for path in sites:
+            child = _replace(left, path, donors[path])
+            if child != right:
+                return child
+        return None
 
 
 class Crossover:

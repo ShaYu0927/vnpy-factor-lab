@@ -2,6 +2,9 @@
 from queue import Empty, Queue
 from threading import Lock
 from uuid import uuid4
+from datetime import datetime
+
+import polars as pl
 
 from vnpy.event.event_base_module import BaseModule, make_module_entry
 from vnpy.event.event_event import EngineEvent, EventType
@@ -19,7 +22,7 @@ class HistoryBatchModule(BaseModule):
         target = event.get("response_target") or event.source
         try:
             runtime = event.get("runtime")
-            model_config = runtime.raw.get("modeling", {})
+            model_config = event.get("modeling", {})
             on_factors_ready = None
             if model_config.get("enabled", False):
                 # 批量计算完成后，将已有的因子表和行情表交给模型训练。
@@ -53,7 +56,8 @@ class HistoryBatchModule(BaseModule):
             event = EngineEvent(
                 event_type=EventType.FACTOR_BATCH_READY,
                 source=self.name,
-                data={"factors": factors, "market": market, "response_target": receiver.name},
+                data={"factors": factors, "market": market, "response_target": receiver.name,
+                      "factor_train_end": model_config.get("factors", {}).get("train_end_exclusive")},
             )
             # 模型模块的 handle 方法接收事件并启动训练。
             if not self.ctx.engine.post_event(MODEL_MODULE, event):
@@ -63,13 +67,31 @@ class HistoryBatchModule(BaseModule):
         # 保存训练产物，并将样本数和测试指标加入批次摘要。
         model_path = output / "model.pkl"
         result.artifact.save(model_path)
+        features = result.artifact.feature_names
+        usable = factors.select("datetime", "vt_symbol", *features).filter(
+            pl.all_horizontal([pl.col(name).is_finite().fill_null(False) for name in features])
+        )
+        predictions = result.artifact.predict_frame(usable)
+        split = result.split.metadata
+        valid_start = datetime.fromisoformat(split["valid_start"])
+        test_start = datetime.fromisoformat(split["test_start"])
+        predictions = predictions.with_columns(
+            pl.when(pl.col("datetime") < pl.lit(valid_start).cast(predictions.schema["datetime"])).then(pl.lit("train"))
+            .when(pl.col("datetime") < pl.lit(test_start).cast(predictions.schema["datetime"])).then(pl.lit("valid"))
+            .otherwise(pl.lit("test")).alias("segment")
+        )
+        prediction_path = output / "predictions.parquet"
+        predictions.write_parquet(prediction_path)
+        predictions.write_csv(output / "predictions.csv")
         return {"model": {
             "name": model_config.get("model", {}).get("name", "linear"),
             "artifact": str(model_path),
             "training_samples": result.split.train.height,
             "test_samples": result.split.test.height,
-            "mse": result.metrics.mse,
-            "r2": result.metrics.r2,
+            "predictions": str(prediction_path),
+            "prediction_rows": predictions.height,
+            "prediction_segment": "signal-date split; train predictions are in-sample; labels may be unavailable",
+            "factor_train_end_exclusive": model_config.get("factors", {}).get("train_end_exclusive"),
         }}
 
 
@@ -86,7 +108,7 @@ def register_history_batch_module(engine):
             raise RuntimeError("could not start history batch factor module")
 
 
-def run_batch_via_events(engine, runtime, options, alpha_engine, definitions, *, evaluation=None):
+def run_batch_via_events(engine, runtime, options, alpha_engine, definitions, *, evaluation=None, modeling=None):
     """发送批量计算请求，并等待与该请求匹配的完成或失败事件。"""
     node = engine.get_module(FACTOR_BATCH_MODULE)
     # 工作线程不能等待自己处理请求，否则会发生死锁。
@@ -99,6 +121,7 @@ def run_batch_via_events(engine, runtime, options, alpha_engine, definitions, *,
     event = EngineEvent(EventType.FACTOR_BATCH_REQUEST, {
         "runtime": runtime, "options": options, "alpha_engine": alpha_engine,
         "definitions": definitions, "evaluation": evaluation, "response_target": receiver,
+        "modeling": runtime.raw.get("modeling", {}) if modeling is None else modeling,
     }, source="application")
 
     def receive(ctx, response):

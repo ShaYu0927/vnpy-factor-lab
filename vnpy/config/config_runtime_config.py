@@ -1,13 +1,29 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from enum import Enum
 import os
 from pathlib import Path
 from typing import Any
 
+from vnpy.alpha.alpha_formula import enabled_alpha_records
 from vnpy.alpha.alpha_time_split import TimeSplitConfig, parse_time_split_config
+from vnpy.alpha.mining.ga.ga_config import EvolutionConfig, parse_evolution_config
+from vnpy.alpha.mining.mining_config import ExpressionIterationConfig, SearchSpace, runtime_iteration_config
+
+from .config_workflow_options import (
+    FactorEvaluationConfig,
+    GeneticReplayConfig,
+    HistoryBatchConfig,
+    PoolReplayConfig,
+    parse_evaluation_config,
+    parse_factor_pool_config,
+    parse_genetic_replay_config,
+    parse_history_batch_config,
+    validate_pool_replay,
+)
 
 DEFAULT_FREQUENCY = "1d"
 DEFAULT_FACTOR_MODE = os.getenv("VNPY_FACTOR_MODE", "thread")
@@ -39,6 +55,22 @@ class ParquetConfig:
     batch_size: int = 100          # 同一时间点每批处理的股票数量
 
 @dataclass(frozen=True)
+class RuntimeOptions:
+    """Component settings resolved before a workflow starts."""
+
+    alphas: tuple[dict[str, Any], ...]
+    expression_iteration: ExpressionIterationConfig | None
+    search_space: SearchSpace
+    evolution: EvolutionConfig
+    genetic_search: GeneticReplayConfig | None
+    factor_evaluation: FactorEvaluationConfig | None
+    factor_pool: PoolReplayConfig | None
+    history_batch: HistoryBatchConfig | None
+    parquet_import: dict[str, Any]
+    modeling: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class RuntimeConfig:
     """解析后的运行配置，同时保留原始 JSON 数据。"""
 
@@ -47,6 +79,74 @@ class RuntimeConfig:
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
     config_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parents[2] / "config", repr=False)
     time_split: TimeSplitConfig = field(default_factory=TimeSplitConfig)
+    _options: RuntimeOptions | None = field(default=None, init=False, repr=False, compare=False)
+
+    @property
+    def options(self) -> RuntimeOptions:
+        if self._options is not None:
+            return self._options
+        return _parse_runtime_options(self)
+
+    def prepared(self) -> RuntimeConfig:
+        """Resolve an in-memory config once for a single run."""
+        if self._options is not None:
+            return self
+        prepared = replace(self)
+        object.__setattr__(prepared, "_options", _parse_runtime_options(prepared))
+        return prepared
+
+
+def _component_settings(raw: dict[str, Any], name: str) -> dict[str, Any]:
+    section = raw.get(name, {})
+    if not isinstance(section, dict) or not isinstance(section.get("enabled", False), bool):
+        raise ValueError(f"{name} must be an object with a boolean enabled flag")
+    return deepcopy(section)
+
+
+def _parse_runtime_options(config: RuntimeConfig) -> RuntimeOptions:
+    raw, base = config.raw, config.config_dir
+    parquet_import = _component_settings(raw, "parquet_import")
+    modeling = _component_settings(raw, "modeling")
+    batch = parse_history_batch_config(raw.get("history_batch", {}), base)
+    genetic_section = raw.get("genetic_search", {})
+    genetic = parse_genetic_replay_config(genetic_section, base, config.time_split)
+    pool = parse_factor_pool_config(raw.get("factor_pool", {}), base)
+    importing = parquet_import.get("enabled", False)
+    if modeling.get("enabled", False) and (
+        batch is None or genetic is not None or pool is not None or importing
+    ):
+        raise ValueError("event-driven modeling requires history_batch; disable genetic_search, factor_pool and parquet_import")
+    if batch is not None and importing:
+        raise ValueError("history_batch and parquet_import cannot both be enabled")
+    if genetic is not None and (batch is not None or importing):
+        raise ValueError("genetic_search requires replay; disable history_batch and parquet_import")
+    if pool is not None:
+        validate_pool_replay(raw, config.parquet)
+
+    expression_section = raw.get("expression_iteration", {})
+    iteration = runtime_iteration_config(expression_section, base)
+    try:
+        space = (iteration.search_space if iteration is not None
+                 else SearchSpace(**expression_section.get("search_space", {})))
+    except TypeError as exc:
+        raise ValueError(f"invalid expression_iteration.search_space: {exc}") from exc
+    evolution = genetic.evolution if genetic is not None else parse_evolution_config(
+        genetic_section.get("evolution", {}), train_fraction=config.time_split.train_fraction,
+    )
+    return RuntimeOptions(
+        alphas=tuple(enabled_alpha_records(raw.get("alphas", []))),
+        expression_iteration=iteration,
+        search_space=space,
+        evolution=evolution,
+        genetic_search=genetic,
+        factor_evaluation=parse_evaluation_config(
+            raw.get("factor_evaluation", {}), base, time_split=config.time_split,
+        ),
+        factor_pool=pool,
+        history_batch=batch,
+        parquet_import=parquet_import,
+        modeling=modeling,
+    )
 
 
 def load_runtime_config(path: str | Path) -> RuntimeConfig:
@@ -70,20 +170,6 @@ def load_runtime_config(path: str | Path) -> RuntimeConfig:
         raw = json.load(file)
     if not isinstance(raw, dict):
         raise ValueError("runtime config must be an object")
-    time_split = parse_time_split_config(raw)
-    from vnpy.alpha.mining.mining_config import runtime_iteration_config
-    runtime_iteration_config(raw.get("expression_iteration", {}), config_path.parent)
-    from vnpy.alpha.modeling.modeling_evaluation_config import parse_evaluation_config
-    parse_evaluation_config(raw.get("factor_evaluation", {}), config_path.parent, time_split=time_split)
-    from vnpy.factor.factor_history_batch import parse_history_batch_config
-    batch = parse_history_batch_config(raw.get("history_batch", {}), config_path.parent)
-    if batch is not None and raw.get("parquet_import", {}).get("enabled", False):
-        raise ValueError("history_batch and parquet_import cannot both be enabled")
-    from vnpy.alpha.mining.mining_replay import parse_genetic_replay_config
-    genetic = parse_genetic_replay_config(raw.get("genetic_search", {}), config_path.parent, time_split)
-    if genetic is not None and (batch is not None or raw.get("parquet_import", {}).get("enabled", False)):
-        raise ValueError("genetic_search requires replay; disable history_batch and parquet_import")
-
     try:
         mode = RunMode(raw["mode"])
     except KeyError as exc:
@@ -106,9 +192,9 @@ def load_runtime_config(path: str | Path) -> RuntimeConfig:
             raise ValueError("parquet progress_every must be greater than zero")
         if isinstance(parquet.batch_size, bool) or not isinstance(parquet.batch_size, int) or parquet.batch_size <= 0:
             raise ValueError("parquet batch_size must be a positive integer")
-        from vnpy.factor.factor_pool_runtime import parse_factor_pool_config, validate_pool_replay
-        if parse_factor_pool_config(raw.get("factor_pool", {}), config_path.parent) is not None:
-            validate_pool_replay(raw, parquet)
-        return RuntimeConfig(mode=mode, parquet=parquet, raw=raw, config_dir=config_path.parent, time_split=time_split)
     except TypeError as exc:
         raise ValueError(f"invalid '{mode.value}' configuration: {exc}") from exc
+    return RuntimeConfig(
+        mode=mode, parquet=parquet, raw=raw, config_dir=config_path.parent,
+        time_split=parse_time_split_config(raw),
+    ).prepared()

@@ -1,10 +1,16 @@
 # Alpha 因子研究、热启动遗传搜索与行情回放
 
+历史批量训练完成后，批次目录保存 `model.pkl`、`predictions.parquet` 和 `predictions.csv`。预测表包含日期、股票代码、预测收益及按信号日期划分的 `train` / `valid` / `test`；训练段预测属于样本内结果，末尾预测可能尚无实际收益标签。预测目标由 `modeling.label` 定义，默认使用信号日后第 1 日收盘入场并持有 5 个交易日。因子筛选使用过的数据边界可通过 `modeling.factors.train_end_exclusive` 显式提供，若晚于模型验证起点会拒绝训练；边界必须由调用方如实提供。预测值不代表已实现收益或交易建议。
+
 基于 vn.py 改造的量化研究项目，围绕本地 Parquet 行情、因子表达式计算、因子自动搜索及事件驱动的行情回放展开。
 
 本文记录项目现状和每日更新。设计方案与已实现功能分别标明，更新按日期倒序排列。
 
 ## 模型公共底座：复用已有有效因子
+
+工作流仅执行训练：`train_frames(factors, market)` 和 `run_frames(factors, market)` 返回包含模型产物、数据切分和可选因子筛选结果的 `FittedTrainingResult`，不自动评价、生成信号或回测。
+
+可用 `TrainingConfig` 设置训练参数。如果同时传入分组配置和对应的旧参数，分组配置优先。每次训练都创建独立的预处理器和模型：传入的 `model` 会通过深拷贝复制；不支持深拷贝的自定义模型应通过 `model_factory` 提供每次返回新模型实例的工厂函数。`model` 和 `model_factory` 不能同时传入。
 
 2026-10-27：在已有 `vnpy/alpha/modeling/` 上补齐公共流程，不重新搭建因子挖掘模块：
 
@@ -12,9 +18,8 @@
 已有有效因子 / 协同池成员公式
   → 因子矩阵 X + 延后入场的未来收益 y（保留日期、代码及标签端点）
   → 按共同交易日切分 train / valid / test，清除越界标签
-  → 只用 train 拟合预处理和模型；valid 用于评价或早停
-  → 公共评价：MSE / RMSE / MAE / R²、每日 IC / Rank IC、分组收益
-  → test 预测排名 → 延后成交、等权调仓、费用与滑点 → 组合净值
+  → 只用 train 拟合预处理和模型；valid 可用于早停
+  → 保存模型及数据切分信息
 ```
 
 模型实现继续使用 `vnpy/alpha/model/` 下的 `AlphaModel.fit(dataset)` 和
@@ -22,6 +27,13 @@
 `linear`、`lasso`、`ridge`、`random_forest`、`lightgbm`、`mlp`；后两者分别需要可用的
 LightGBM、PyTorch 环境。自定义 `AlphaModel` 可直接传入工作流，无需修改公共数据、评价和回测代码。
 线性回归和 Lasso 已改为仅拟合 train，不再合并 valid；拟合阶段不向任何模型提供 test 行。
+
+历史批量计算接模型训练时，通过 `config/config_runtime.json` 的 `modeling.model` 选择模型，
+例如 `{"name": "linear", "parameters": {"fit_intercept": true}}`，或改为
+`{"name": "lasso", "parameters": {"alpha": 0.0005}}`、
+`{"name": "ridge", "parameters": {"alpha": 1.0}}`。切换时须同时替换对应的参数；
+`history_batch.enabled` 和 `modeling.enabled` 需要开启，且该模式要求关闭
+`genetic_search`、`factor_pool` 和 `parquet_import`。模型训练完成后保存到本次批量输出目录。
 
 在本 README 所在目录先运行合成数据示例：
 
@@ -49,7 +61,7 @@ Python 直接接入已有因子结果：
 
 ```python
 from vnpy.alpha.model.model_factory import create_model
-from vnpy.alpha.modeling import AlphaModelWorkflow, RankingBacktestConfig
+from vnpy.alpha.modeling import AlphaModelWorkflow
 
 # factors: datetime、vt_symbol、有效因子列；market: 同键行情表，至少含 close。
 result = AlphaModelWorkflow(
@@ -57,7 +69,6 @@ result = AlphaModelWorkflow(
     horizon=5,
     model=create_model("ridge", alpha=1.0),
     standardize=True,
-    backtest_config=RankingBacktestConfig(top_k=30, rebalance_every=5),
 ).run_frames(factors, market)
 
 # 模型保存后，统一使用 artifact.predict_frame()，无需访问内部 sklearn/Torch 对象。
@@ -65,20 +76,11 @@ result.artifact.save("data/model.pkl")
 ```
 
 每次 CLI 运行创建独立的 `data/model_experiments/model_.../`，保存 `manifest.json`、
-`split.json`、`model.pkl`、`metrics.json`、valid/test 预测、每日 IC、分组收益、最新排名，以及
-`portfolio_daily.csv`、`trades.csv`。失败运行记录原因。test 尾部尚无标签的行仍可产生信号，
-不会因未来收益未知而从策略回测中删除。
-
-当前回测是日频研究基线：收盘信号最早在后续交易日收盘成交，标签默认
-`close[t+1+horizon] / close[t+1] - 1`，共同交易日上的缺失端点不会跳到该股下一条行情。
-采用可分割股数和比例费用，配置中的费用只是演示参数；支持行情提供的 `can_buy`、`can_sell`
-交易标记，零成交量不成交，持仓缺失有效估值价格时明确失败。尚不自动推断 ST、涨跌停、
-整手和公司行动，价格需由数据侧提供一致口径。分组收益是预测期累计收益诊断，允许持有期
-重叠，不作为扣费净值。`--demo` 只验证流程，不代表真实市场效果。
+`split.json` 和 `model.pkl`；使用因子池时还保存池快照。失败运行记录原因。
+`--demo` 使用合成数据，只验证训练流程。
 
 相关验证见 `tests/test_modeling_workflow.py`，维护套件运行命令为
-`..\.venv\Scripts\python.exe -m pytest tests -q`。已复用现有 5 因子池和 100 只股票、
-5,600 条真实日线跑通训练、统一评价和回测；本例测试回测仅 9 个交易日，只用于验证接入。
+`..\.venv\Scripts\python.exe -m pytest tests -q`。
 
 ## 快速启动：main 自动执行热启动 GP
 
@@ -169,6 +171,7 @@ data/
 | --- | --- |
 | `completed_generations` | 该起点完成配置的进化轮数 |
 | `attempt_limit_reached` | 某轮在尝试上限内未补满种群，保留已获得的最优结果并结束该起点；查看重复、无效与拒绝原因统计 |
+| `mutation_space_exhausted` | 首代已试完种子的所有单点变异，种群仍未满，保留本轮结果并结束该起点 |
 | `warm_start has no valid training seeds` | 全部种子未通过校验或训练评分，按错误原因检查公式、搜索空间、有效股票数和有效日期数 |
 | `no new candidates with positive training fitness` | 搜索完成，但没有可冻结的新正分候选；主流程明确失败，不直接沿用固定公式继续回放 |
 | `manifest.json` 中 `status=failed` | 读取其中的 `error` 定位搜索、回放或评价失败；未执行到的输出文件可能尚未创建 |
@@ -798,13 +801,13 @@ python vnpy/vnpy_main.py
 }
 ```
 
-`generations` 表示从单个种子开始的扩展轮数，不包含第 0 代种子本身；种群规模和尝试上限均按单个种子计算，多个种子会增加总计算量。第一轮只做点变异；后续轮次以配置概率执行点变异、受限交叉，剩余概率为直接复制。概率必须有限、非负且总和不超过 1。`elite_size=1` 对应论文的单精英保留，大于 1 是工程扩展。
+`generations` 表示从单个种子开始的扩展轮数，不包含第 0 代种子本身；种群规模和尝试上限均按单个种子计算，多个种子会增加总计算量。第一轮对种子的单点变异无放回抽样；后续轮次以配置概率执行点变异、受限交叉，剩余概率为直接复制。概率必须有限、非负且总和不超过 1。`elite_size=1` 对应论文的单精英保留，大于 1 是工程扩展。
 
 | 模块 | 热启动职责 |
 | --- | --- |
 | `ga/ga_structure.py` | `structure_signature` 保存有序连接、节点角色和算子参数签名，忽略可替换的名称与数值 |
 | `ExpressionGenerator.grow_from_template` / `PointMutator` | 从有替代值的位置选择一个，替换字段、窗口、常数或兼容算子；不生长子树 |
-| `RestrictedCrossover` | 只在同一模板两棵父树的相同路径复制子树；无变化或无合法位置时明确失败 |
+| `RestrictedCrossover` | 从不同父代的相同路径复制子树，跳过只会得到现有父代的路径 |
 | `WarmStartEvolutionEngine` | 为每个准入种子创建独立模板、随机状态、种群和搜索记录，组织选择、精英、去重与有限退出 |
 | `FitnessEvaluator` | 复用既有训练评分、共享交易日标签和训练边界，不改变评分公式 |
 

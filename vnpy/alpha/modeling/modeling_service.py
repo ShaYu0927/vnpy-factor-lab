@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-import csv
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Sequence
 import polars as pl
 
 from vnpy.alpha.model.model_factory import create_model
-from .modeling_backtesting import RankingBacktestConfig
 from .modeling_dataset import ChronologicalSplitter
+from .modeling_artifact import ModelArtifact
 
 from .modeling_schema import FactorObservation
 from .modeling_factor_selection import AlphaFactorSelector
@@ -20,10 +18,8 @@ from .modeling_workflow import AlphaModelWorkflow
 class ModelTrainingResult:
     training_samples: int
     test_samples: int
-    mse: float
-    r2: float
-    predictions: list[tuple[str, float]]
     selected_features: tuple[str, ...]
+    artifact: ModelArtifact
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +51,8 @@ class ModelTrainingRequest:
             raise ValueError("model training feature_names must not be empty")
         if self.horizon <= 0:
             raise ValueError("model training horizon must be greater than zero")
+        if self.signal_output is not None:
+            raise ValueError("signal_output is not available in the training-only workflow")
 
 
 class ModelTrainingService(ABC):
@@ -86,34 +84,12 @@ class DefaultModelTrainingService(ModelTrainingService):
         ).run(request.observations)
         if request.model_output:
             result.artifact.save(request.model_output)
-        if request.signal_output:
-            self._write_signals(result.predictions, request.signal_output)
         return ModelTrainingResult(
             training_samples=result.split.train.height,
             test_samples=result.split.test.height,
-            mse=result.metrics.mse,
-            r2=result.metrics.r2,
-            predictions=[
-                (item.symbol, item.predicted_return)
-                for item in result.predictions
-            ],
             selected_features=result.artifact.feature_names,
+            artifact=result.artifact,
         )
-
-    @staticmethod
-    def _write_signals(predictions: Sequence[Any], output: str) -> None:
-        path = Path(output).expanduser().resolve()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w", encoding="utf-8", newline="") as file:
-            writer = csv.writer(file)
-            writer.writerow(["trade_date", "symbol", "predicted_return", "rank"])
-            for item in predictions:
-                writer.writerow([
-                    item.trade_date.isoformat(),
-                    item.symbol,
-                    item.predicted_return,
-                    item.rank,
-                ])
 
 
 def training_request_from_event(data: dict[str, Any]) -> ModelTrainingRequest:
@@ -161,24 +137,45 @@ def frame_training_request_from_event(data: dict[str, Any]) -> FrameTrainingRequ
 
 
 def train_frame_request(request: FrameTrainingRequest):
-    """Use the same workflow and configuration semantics as model experiments."""
+    """根据训练请求构建模型工作流，并使用因子表和行情表执行。"""
+
+    # 获取本次请求的完整配置。
     raw = request.config
+
+    # 读取模型配置，复制参数字典，避免后续补充参数时修改原字典。
     model_config = raw.get("model", {})
     parameters = dict(model_config.get("parameters", {}))
+
+    # 获取模型名称，未配置时默认使用线性模型。
     name = model_config.get("name", "linear")
+
     if name == "mlp":
+        # MLP 的输入维度应等于因子数量；未配置时自动补充。
         parameters.setdefault("input_size", len(request.feature_names))
+
+        # 显式配置的输入维度与因子数量不一致时，拒绝继续训练。
         if parameters["input_size"] != len(request.feature_names):
             raise ValueError("MLP input_size must match the number of features")
+
+    # 读取收益标签配置：预测跨度默认 5，入场偏移默认 1。
     label = raw.get("label", {})
     horizon, offset = label.get("horizon", 5), label.get("entry_offset", 1)
-    backtest_raw = raw.get("backtest", {})
-    backtest = (RankingBacktestConfig(**{"rebalance_every": horizon, "entry_offset": offset, **backtest_raw})
-                if backtest_raw is not None else None)
+
+    # 构建模型工作流，统一组织特征、标签、模型和数据集切分配置。
     workflow = AlphaModelWorkflow(
-        request.feature_names, horizon, model=create_model(name, **parameters),
-        entry_offset=offset, standardize=raw.get("standardize", True),
-        splitter=ChronologicalSplitter(**raw.get("split", {})),
-        backtest_config=backtest, **raw.get("evaluation", {}),
+        request.feature_names,                  # 输入模型的因子列名及顺序
+        horizon,                                # 收益标签的预测跨度
+        model=create_model(name, **parameters), # 根据名称和参数创建模型
+        entry_offset=offset,                    # 相对因子时点的入场偏移量
+        standardize=raw.get("standardize", True),# 是否启用标准化，默认开启
+        splitter=ChronologicalSplitter(
+            **raw.get("split", {})              # 按时间顺序切分数据集的配置
+        ),
     )
-    return workflow.run_frames(request.factors, request.market, factor_train_end=request.factor_train_end)
+
+    # 将因子表、行情表和因子训练截止时间交给工作流，返回执行结果。
+    return workflow.run_frames(
+        request.factors,
+        request.market,
+        factor_train_end=request.factor_train_end,
+    )

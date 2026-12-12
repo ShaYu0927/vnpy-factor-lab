@@ -8,7 +8,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
 
-from vnpy.alpha.mining.ga.ga_config import EvolutionConfig
 from vnpy.alpha.mining.ga.ga_population import Individual
 from vnpy.alpha.mining.mining_evolution import search
 from vnpy.alpha.mining.mining_pool import PoolConfig
@@ -22,10 +21,7 @@ def run_synergy(
 ) -> Path:
     """Use runtime market/search settings without starting replay or strategies."""
     runtime = load_runtime_config(config_path)
-    values = runtime.raw.get("genetic_search", {}).get("evolution", {})
-    if not isinstance(values, dict) or "train_fraction" in values:
-        raise ValueError("use genetic_search.evolution and the shared time_split.train_fraction")
-    evolution = EvolutionConfig(train_fraction=runtime.time_split.train_fraction, **values)
+    evolution = runtime.options.evolution
     config = pool_config or PoolConfig()
     root = Path(output_root) if output_root is not None else runtime.config_dir / "../data/alpha_synergy"
     root = root.expanduser().resolve()

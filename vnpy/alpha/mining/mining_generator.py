@@ -126,15 +126,33 @@ class ExpressionGenerator:
         Validation and compilation belong to the accepting engine. Return None
         when the configured template has no mutable positions.
         """
-        from .ga.ga_structure import point_replacements
-        from .ga.ga_tree import _nodes, _replace
+        from .ga.ga_tree import _replace
 
-        sites = [(path, choices) for path, node in _nodes(tree)
-                 if (choices := point_replacements(node, self.space))]
+        sites = self._template_mutation_sites(tree)
         if not sites:
             return None
         path, choices = self.random.choice(sites)
         return _replace(tree, path, self.random.choice(choices))
+
+    def iter_template_mutations(self, tree: Node) -> Iterator[Node]:
+        """Sample each one-site edit at most once, weighting available sites equally."""
+        from .ga.ga_tree import _replace
+
+        sites = self._template_mutation_sites(tree)
+        while sites:
+            index = self.random.randrange(len(sites))
+            path, choices = sites[index]
+            replacement = choices.pop(self.random.randrange(len(choices)))
+            if not choices:
+                sites.pop(index)
+            yield _replace(tree, path, replacement)
+
+    def _template_mutation_sites(self, tree: Node) -> list[tuple[tuple[int, ...], list[Node]]]:
+        from .ga.ga_structure import point_replacements
+        from .ga.ga_tree import _nodes
+
+        return [(path, list(choices)) for path, node in _nodes(tree)
+                if (choices := point_replacements(node, self.space))]
 
     def generate_batch(self, count: int, max_attempts: int) -> GenerationBatch:
         """

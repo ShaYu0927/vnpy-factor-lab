@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict
 from hashlib import sha256
 from math import isfinite
 from random import Random
 
 from vnpy.alpha.alpha_formula import Alpha
-from vnpy.alpha.expression.expression_node import Node
+from vnpy.alpha.expression.expression_node import Node, OperatorNode
 from vnpy.alpha.mining.mining_config import SearchSpace
 from vnpy.alpha.mining.mining_generator import ExpressionGenerator
 from vnpy.alpha.mining.mining_schema import Candidate, tree_fingerprint
@@ -22,6 +22,7 @@ from .ga_mutator import PointMutator
 from .ga_population import Fitness, Individual, Population
 from .ga_selector import Selector
 from .ga_structure import structure_signature
+from .ga_tree import _nodes, _replace
 
 
 def _finite_diagnostics(value):
@@ -38,10 +39,10 @@ def _finite_diagnostics(value):
 class WarmStartEvolutionEngine:
     """Start with one seed per run; preserve its ordered tree and argument roles.
 
-    The first expansion uses point mutations only. Later generations select
-    mutation, same-path crossover or reproduction. Deduplication is local to
-    each generation; training fitness is cached only within one run() call,
-    bound to this evaluator's data, labels, split and scoring configuration.
+    The first expansion samples point mutations without replacement. Later
+    generations select mutation, same-path crossover or reproduction.
+    Deduplication is local to each generation. Training fitness is cached only
+    within one run() call, bound to the evaluator's data and scoring setup.
     """
 
     def __init__(
@@ -118,21 +119,93 @@ class WarmStartEvolutionEngine:
         return item
 
     def _propose(
-        self, population: Population, generation: int, random: Random,
+        self, population: Population, random: Random,
         selector: Selector, mutator: PointMutator, crossover: RestrictedCrossover,
+        first_mutations: Iterator[Node] | None,
     ) -> tuple[Node | None, str, tuple[str, ...]]:
+        if first_mutations is not None:
+            return (next(first_mutations, None), "point_mutation",
+                    (population.members[0].candidate.fingerprint,))
         left = selector.select(population)
         parents = (left.candidate.fingerprint,)
-        if generation == 1:
-            return mutator.mutate(left.candidate.tree), "point_mutation", parents
         draw = random.random()
         if draw < self.config.point_mutation_probability:
             return mutator.mutate(left.candidate.tree), "point_mutation", parents
         if draw < self.config.point_mutation_probability + self.config.crossover_probability:
-            right = selector.select(population)
+            if len(population.members) < 2:
+                return None, "crossover", parents
+            right = selector.select(population, exclude=left)
             return (crossover.cross(left.candidate.tree, right.candidate.tree), "crossover",
                     parents + (right.candidate.fingerprint,))
         return left.candidate.tree, "reproduction", parents
+
+    def _prune_seed(self, seed: Individual) -> tuple[Individual, dict]:
+        """在开始演化前，用训练集评分尝试简化一个种子公式。
+
+        参数:
+            seed: 已通过合法性检查和训练集评价的种子个体。
+                seed.candidate.tree 是待剪枝的表达式树，
+                seed.fitness 是比较剪枝效果时使用的原始训练集成绩。
+
+        返回:
+            (选中的个体, 剪枝记录)。若没有候选通过检查，个体仍为原始 seed
+            记录包含已评分候选数、是否选中剪枝结果、原公式和结果公式。
+
+        每个候选都从原始种子出发，只做一次节点替换；不会对已经剪过的
+        候选继续剪枝。这里不使用留出集，也不修改原种子。
+        """
+        # 默认保留原始种子；只有找到合格的简化公式才替换它。
+        best = seed
+        # 只统计通过结构验证、实际进入评分流程的候选。
+        evaluated = 0
+        # 避免同一个简化公式在本次剪枝中重复尝试。
+        seen = {seed.candidate.fingerprint}
+        original = seed.fitness
+        # path 表示节点在原始树中的位置；每个候选都从原树构造。
+        for path, node in _nodes(seed.candidate.tree):
+            # 只有运算节点有可用于替换自身的子节点。
+            if not isinstance(node, OperatorNode):
+                continue
+            for child in node.children:
+                # 控制每个种子的评分预算；设为 0 时关闭剪枝
+                if evaluated >= self.config.pruning_max_evaluations:
+                    break
+                # 例如把 Mean(close, 5) 替换为 close；原表达式树不变。
+                tree = _replace(seed.candidate.tree, path, child)
+                key = tree_fingerprint(tree)
+                if key in seen:
+                    continue
+                seen.add(key)
+                try:
+                    # 剪掉节点后仍须满足搜索空间的字段、算子和结构限制。
+                    analysis = self.validator.validate_tree(tree)
+                except (ValueError, TypeError, KeyError):
+                    continue
+                evaluated += 1
+                # 只使用训练集评价；记录来源及原种子指纹，便于追踪。
+                item, reason = self._individual(tree, analysis, 0, "pruning",
+                                                (seed.candidate.fingerprint,), seed.seed_name)
+                if reason or item is None:
+                    continue
+                f = item.fitness
+                # 与原种子比较：IC 必须同号，绝对值的下降不能超过配置值；
+                # 覆盖率和有效 IC 天数至少保留 95%，综合评分不能下降。
+                # 任一条件不满足就放弃该候选，继续尝试其他位置。
+                if (original.rank_ic is None or f.rank_ic is None
+                        or original.rank_ic * f.rank_ic <= 0
+                        or abs(f.rank_ic) < abs(original.rank_ic) - self.config.pruning_max_ic_loss
+                        or f.coverage < original.coverage * 0.95
+                        or f.ic_days < original.ic_days * 0.95
+                        or f.score < original.score):
+                    continue
+                # 在合格候选中选综合评分最高者；分数相同时保留先遇到的。
+                if (best is seed or f.score > best.fitness.score):
+                    best = item
+            if evaluated >= self.config.pruning_max_evaluations:
+                break
+        # 将选中结果和可追踪的摘要交给调用方。
+        return best, {"evaluated": evaluated, "selected": best is not seed,
+                      "original": seed.candidate.formula, "result": best.candidate.formula}
 
     def _emit(self, created: list[Individual], summary: dict, on_generation) -> None:
         # A global event id avoids overwriting files across independent seeds.
@@ -159,12 +232,13 @@ class WarmStartEvolutionEngine:
                    "seed_name": seed.seed_name, "seed_formula": seed.candidate.formula,
                    "template": template, "random_seed": random_seed}
         initial = {**context, "generation": 0, "population_size": 1,
-                   "new_candidates": 1, "origins": {"seed": 1},
+                   "new_candidates": 1, "origins": {seed.origin: 1},
                    "best_training_score": seed.fitness.score}
         self._emit([seed], initial, on_generation)
 
         stop_reason = "completed_generations"
         for generation in range(1, self.config.generations + 1):
+            first_mutations = mutator.iter_mutations(seed.candidate.tree) if generation == 1 else None
             elites = population.elites(self.config.elite_size)
             accepted = list(elites)
             next_seen = {item.candidate.fingerprint for item in elites}
@@ -177,26 +251,29 @@ class WarmStartEvolutionEngine:
             hits_before_generation = self._cache_hits
             while (len(accepted) < self.config.population_size
                    and attempts < self.config.attempts_per_generation):
-                attempts += 1
                 tree, origin, parents = self._propose(
-                    population, generation, random, selector, mutator, crossover,
+                    population, random, selector, mutator, crossover, first_mutations,
                 )
+                if tree is None and first_mutations is not None:
+                    stop_reason = "mutation_space_exhausted"
+                    break
+                attempts += 1
                 operations[origin] += 1
                 if tree is None:
                     invalid += 1
                     reasons[f"{origin}: no changed compatible offspring"] += 1
                     continue
                 try:
+                    key = tree_fingerprint(tree)
+                    if key in next_seen:
+                        duplicates += 1
+                        continue
                     if structure_signature(tree) != template:
                         raise ValueError("offspring violates the seed template")
                     analysis = self.validator.validate_tree(tree)
                 except (ValueError, TypeError, KeyError) as exc:
                     invalid += 1
                     reasons[f"invalid expression: {exc}"] += 1
-                    continue
-                key = tree_fingerprint(tree)
-                if key in next_seen:
-                    duplicates += 1
                     continue
                 item, reason = self._individual(
                     tree, analysis, generation, origin, parents, seed.seed_name,
@@ -211,7 +288,7 @@ class WarmStartEvolutionEngine:
                 discovered.setdefault(key, item)
                 origins[origin] += 1
             population = Population(generation, tuple(accepted))
-            if len(accepted) < self.config.population_size:
+            if len(accepted) < self.config.population_size and stop_reason == "completed_generations":
                 stop_reason = "attempt_limit_reached"
             summary = {
                 **context, "generation": generation,
@@ -228,7 +305,7 @@ class WarmStartEvolutionEngine:
             }
             summaries.append(summary)
             self._emit(created, summary, on_generation)
-            if stop_reason == "attempt_limit_reached":
+            if stop_reason != "completed_generations":
                 break
         self.populations.append(population)
         self.seed_runs.append({
@@ -260,10 +337,20 @@ class WarmStartEvolutionEngine:
             evaluations_before_seed, hits_before_seed = self._evaluations, self._cache_hits
             seed = self._admit_seed(index, raw)
             if seed is not None:
+                original_seed = seed
+                seed, pruning = self._prune_seed(seed)
+                self.seed_admission[-1]["pruning"] = pruning
                 seed_evaluations = self._evaluations - evaluations_before_seed
                 seed_hits = self._cache_hits - hits_before_seed
+                if seed is not original_seed:
+                    discovered.setdefault(original_seed.candidate.fingerprint, original_seed)
+                    self._emit([original_seed], {"strategy": "warm_start", "seed_index": index,
+                               "seed_name": original_seed.seed_name, "generation": 0,
+                               "new_candidates": 1, "origins": {"seed": 1},
+                               "best_training_score": original_seed.fitness.score}, on_generation)
                 for item in self._evolve_seed(index, seed, on_generation):
                     discovered.setdefault(item.candidate.fingerprint, item)
+                self.seed_runs[-1]["pruning"] = pruning
                 self.seed_runs[-1]["evaluations"] += seed_evaluations
                 self.seed_runs[-1]["cache_hits"] += seed_hits
         if not self.seed_runs:

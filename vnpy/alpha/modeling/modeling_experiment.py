@@ -1,7 +1,6 @@
 """Run the shared model workflow on existing effective factors or a frozen pool."""
 
 import argparse
-from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -17,7 +16,6 @@ from vnpy.alpha.selection.selection_ranking import FrozenPool
 from vnpy.datafeed.datafeed_data_parquet_feed import ParquetDataFeed
 from vnpy.config.config_runtime_config import DEFAULT_RUNTIME_CONFIG, load_runtime_config
 
-from .modeling_backtesting import RankingBacktestConfig
 from .modeling_dataset import ChronologicalSplitter
 from .modeling_workflow import AlphaModelWorkflow
 
@@ -115,10 +113,6 @@ def run_experiment(
         "assumptions": [
             "factors must be causal and selected using training data only",
             "validation is for selection/early stopping; test is never fitted",
-            "group returns are overlapping label-horizon diagnostics, not a trading NAV",
-            "backtest uses fractional shares, later close execution and configurable constant costs",
-            "no automatic ST/price-limit/lot-size/corporate-action inference; supplied prices must be consistent",
-            "missing held prices fail; optional can_buy/can_sell restrict trades",
         ],
     }
     _json(output / "manifest.json", context)
@@ -208,14 +202,6 @@ def run_experiment(
         )
         label = raw.get("label", {})
         horizon, offset = label.get("horizon", 5), label.get("entry_offset", 1)
-        backtest_raw = raw.get("backtest", {})
-        backtest = (
-            RankingBacktestConfig(
-                **{"rebalance_every": horizon, "entry_offset": offset, **backtest_raw}
-            )
-            if backtest_raw is not None
-            else None
-        )
         parameters = dict(model_config.get("parameters", {}))
         if model_config.get("name") == "mlp":
             parameters.setdefault("input_size", len(features))
@@ -230,35 +216,11 @@ def run_experiment(
             entry_offset=offset,
             standardize=raw.get("standardize", True),
             splitter=ChronologicalSplitter(**raw.get("split", {})),
-            backtest_config=backtest,
-            **raw.get("evaluation", {}),
         )
         result = workflow.run_frames(factors, market, factor_train_end=factor_train_end)
         context["factor_selection_boundary_verified"] = factor_train_end is not None
         result.artifact.metadata.update(model=model_config, source=context)
         _json(output / "split.json", result.split.metadata)
-        metrics = {
-            name: evaluation.metrics for name, evaluation in result.evaluations.items()
-        }
-        if result.backtest is not None:
-            metrics["backtest"] = result.backtest.metrics
-            result.backtest.daily.write_csv(output / "portfolio_daily.csv")
-            result.backtest.trades.write_csv(output / "trades.csv")
-        _json(output / "metrics.json", metrics)
-        for name, frame in result.prediction_frames.items():
-            frame.write_parquet(output / f"predictions_{name}.parquet")
-        for name, evaluation in result.evaluations.items():
-            evaluation.daily_ic.write_csv(output / f"daily_ic_{name}.csv")
-            evaluation.group_returns.write_csv(output / f"group_returns_{name}.csv")
-        pl.DataFrame(
-            [asdict(item) for item in result.predictions],
-            schema={
-                "trade_date": pl.Date,
-                "symbol": pl.String,
-                "predicted_return": pl.Float64,
-                "rank": pl.Int64,
-            },
-        ).write_csv(output / "latest_ranking.csv")
         context.update(
             status="complete",
             feature_names=features,
@@ -270,7 +232,6 @@ def run_experiment(
                 "valid": result.split.valid.height,
                 "test": result.split.test.height,
             },
-            metrics=metrics,
         )
         result.artifact.save(output / "model.pkl")
     except Exception as exc:
@@ -287,7 +248,7 @@ def main():
     parser.add_argument("--pool", help="Existing pool.json; no factor search is run")
     parser.add_argument(
         "--model",
-        choices=["linear", "lasso", "ridge", "random_forest", "lightgbm", "mlp"],
+        choices=["linear", "lasso", "ridge", "ridge_custom", "random_forest", "lightgbm", "mlp"],
     )
     parser.add_argument(
         "--demo", action="store_true", help="Use deterministic synthetic data"

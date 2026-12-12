@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from random import Random
 
 from vnpy.alpha.expression.expression_node import (
@@ -26,6 +27,9 @@ class PointMutator:
 
     def mutate(self, tree: Node) -> Node | None:
         return self.generator.grow_from_template(tree)
+
+    def iter_mutations(self, tree: Node) -> Iterator[Node]:
+        return self.generator.iter_template_mutations(tree)
 
 
 class Mutator:

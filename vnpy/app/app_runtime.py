@@ -5,9 +5,17 @@ from __future__ import annotations
 from types import TracebackType
 
 from vnpy.alpha.alpha_engine import AlphaEngine
+from vnpy.alpha.mining import mining_runtime
+from vnpy.alpha.mining.mining_replay import run_genetic_replay
+from vnpy.alpha.modeling.modeling_event_runtime import register_model_module
+from vnpy.alpha.modeling.modeling_runtime_evaluation import run_factor_evaluation
 from vnpy.config.config_runtime_config import RunMode, RuntimeConfig
 from vnpy.datafeed.datafeed_data_market_module import unregister_market_module
 from vnpy.event.event_engine import ModuleEngine
+from vnpy.factor.factor_history_batch import run_history_batch
+from vnpy.factor.factor_history_batch_module import run_batch_via_events
+from vnpy.factor.factor_parquet_batch_runner import calculate_imported_alphas, import_parquet_history
+from vnpy.factor.factor_pool_runtime import run_pool_replay
 from vnpy.replay.replay_parquet import ParquetReplay, parse_symbols
 
 
@@ -32,7 +40,8 @@ class ApplicationRuntime:
             unregister_market_module(self.module_engine)
 
     def run(self, config: RuntimeConfig) -> dict | None:
-        """根据配置执行全市场批量计算、Parquet 导入或历史数据回放。
+        """
+        根据配置执行全市场批量计算、Parquet 导入或历史数据回放。
 
         启用 factor_pool 时加载冻结组合，沿用因子与策略事件链发布组合因子。
         启用 genetic_search 时先按训练评分冻结候选，再预热历史并回放留出段。
@@ -43,60 +52,35 @@ class ApplicationRuntime:
         """
         if config.mode != RunMode.PARQUET:
             raise ValueError("only local parquet mode is supported")
-        modeling = config.raw.get("modeling", {})
-        if not isinstance(modeling, dict) or not isinstance(modeling.get("enabled", False), bool):
-            raise ValueError("modeling must be an object with a boolean enabled flag")
-        if modeling.get("enabled", False):
-            if (not config.raw.get("history_batch", {}).get("enabled", False)
-                    or config.raw.get("genetic_search", {}).get("enabled", False)
-                    or config.raw.get("factor_pool", {}).get("enabled", False)
-                    or config.raw.get("parquet_import", {}).get("enabled", False)):
-                raise ValueError("event-driven modeling requires history_batch; disable genetic_search, factor_pool and parquet_import")
+        config = config.prepared()
+        options = config.options
         setting = config.parquet
-        from vnpy.factor.factor_pool_runtime import parse_factor_pool_config, run_pool_replay
-        pool_options = parse_factor_pool_config(config.raw.get("factor_pool", {}), config.config_dir)
-        if pool_options is not None:
-            return run_pool_replay(config, pool_options, replay=self.replay.run)
-        from vnpy.factor.factor_history_batch import parse_history_batch_config, run_history_batch
-        batch_options = parse_history_batch_config(config.raw.get("history_batch", {}), config.config_dir)
-        if batch_options is not None and config.raw.get("parquet_import", {}).get("enabled", False):
-            raise ValueError("history_batch and parquet_import cannot both be enabled")
-        from vnpy.alpha.mining.mining_replay import parse_genetic_replay_config, run_genetic_replay
-        genetic = parse_genetic_replay_config(
-            config.raw.get("genetic_search", {}), config.config_dir, config.time_split,
-        )
-        if genetic is not None:
-            if batch_options is not None or config.raw.get("parquet_import", {}).get("enabled", False):
-                raise ValueError("genetic_search requires replay; disable history_batch and parquet_import")
-            return run_genetic_replay(config, genetic, replay=self.replay.run)
-        from vnpy.alpha.modeling.modeling_evaluation_config import parse_evaluation_config
-        evaluation = parse_evaluation_config(config.raw.get("factor_evaluation", {}), config.config_dir,
-                                             time_split=config.time_split)
-        from vnpy.alpha.mining.mining_runtime import prepare_runtime_alphas
-        resolved = prepare_runtime_alphas(config)
+        if options.factor_pool is not None:
+            return run_pool_replay(config, options.factor_pool, replay=self.replay.run)
+        if options.genetic_search is not None:
+            return run_genetic_replay(config, options.genetic_search, replay=self.replay.run)
+
+        evaluation = options.factor_evaluation
+        resolved = mining_runtime.prepare_runtime_alphas(config)
         raw_alphas = resolved.as_config()
         alpha_engine = None
         if raw_alphas:
             alpha_engine = AlphaEngine(resolved.definitions)
-        if evaluation is not None:
-            if alpha_engine is None:
-                raise ValueError("factor evaluation requires at least one alpha")
-            from vnpy.alpha.modeling.modeling_runtime_evaluation import run_factor_evaluation
-        import_options = config.raw.get("parquet_import", {})
+        if evaluation is not None and alpha_engine is None:
+            raise ValueError("factor evaluation requires at least one alpha")
+        batch_options = options.history_batch
         if batch_options is not None:
             if alpha_engine is None:
                 raise ValueError("history batch requires at least one alpha")
-            if modeling.get("enabled", False):
-                from vnpy.alpha.modeling.modeling_event_runtime import register_model_module
-                from vnpy.factor.factor_history_batch_module import run_batch_via_events
-                register_model_module(self.module_engine, modeling)
+            if options.modeling.get("enabled", False):
+                register_model_module(self.module_engine, options.modeling)
                 return run_batch_via_events(self.module_engine, config, batch_options,
-                                            alpha_engine, raw_alphas, evaluation=evaluation)
+                                            alpha_engine, raw_alphas, evaluation=evaluation,
+                                            modeling=options.modeling)
             return run_history_batch(config, batch_options, alpha_engine, raw_alphas,
                                      module_engine=self.module_engine, evaluation=evaluation)
-        if import_options.get("enabled", False):
-            from vnpy.factor.factor_parquet_batch_runner import calculate_imported_alphas, import_parquet_history
-            snapshot = import_parquet_history(setting, import_options)
+        if options.parquet_import.get("enabled", False):
+            snapshot = import_parquet_history(setting, options.parquet_import)
             if alpha_engine is not None:
                 calculate_imported_alphas(snapshot, alpha_engine)
             if evaluation is not None:

@@ -13,7 +13,10 @@ def load_downloader_frame(root: Path, start: datetime, end: datetime, symbols, m
     selected_markets = ParquetDataFeed._resolve_markets(requested, markets)
     suffixes = {"SH": "SHSE", "SZ": "SZSE"}
     files = {}
-    for path in sorted(root.glob("*/*.parquet")):
+    # Downloader stores can put symbol files directly in raw/, while older
+    # exports group them by provider under raw/<provider>/.
+    paths = list(root.glob("*.parquet")) + list(root.glob("*/*.parquet"))
+    for path in sorted(paths):
         match = re.fullmatch(r"(\d{6})\.(SH|SZ)", path.stem.upper())
         if not match:
             continue

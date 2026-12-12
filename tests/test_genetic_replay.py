@@ -14,6 +14,7 @@ from vnpy.alpha.alpha_time_split import TimeSplitConfig
 from vnpy.alpha.expression.expression_node import FieldNode
 from vnpy.alpha.mining.ga.ga_fitness import FitnessEvaluator
 from vnpy.alpha.mining.ga.ga_population import Fitness, Individual
+from vnpy.alpha.mining.mining_diversity import TrainingDiversity
 from vnpy.alpha.mining.mining_replay import (
     parse_genetic_replay_config, select_replay_alphas,
 )
@@ -105,6 +106,46 @@ def test_selection_keeps_training_direction_and_ignores_invalid_or_duplicate_can
         select_replay_alphas((individual("close", 1), individual("volume", 0)), fixed, 2)
 
 
+def test_diversity_filters_correlated_rankings_and_records_rejections():
+    rows = []
+    for day in range(4):
+        for i, volume in enumerate([1, 4, 2, 3]):
+            rows.append({"datetime": datetime(2026, 1, 1) + timedelta(days=day),
+                         "vt_symbol": str(i), "close": float(i + 1),
+                         "high": float(10 - i), "volume": float(volume)})
+    diversity = TrainingDiversity(pl.DataFrame(rows), min_assets=3, min_days=3)
+    audit = []
+    _, selected = select_replay_alphas(
+        (individual("close", 1), individual("high", .9), individual("volume", .8)),
+        (), 2, diversity=diversity, threshold=.9, audit=audit,
+    )
+    assert [row["source_formula"] for row in selected] == ["close", "volume"]
+    assert audit[0]["reason"] == "correlated"
+    assert audit[0]["absolute_correlation"] == pytest.approx(1)
+
+
+def test_diverse_selection_uses_training_only(tmp_path, application):
+    config_path, source = write_runtime(tmp_path)
+    raw = json.loads(config_path.read_text(encoding="utf-8"))
+    raw["genetic_search"]["diversity"] = {"enabled": True, "max_correlation": .9}
+    raw["factor_evaluation"]["enabled"] = False
+    config_path.write_text(json.dumps(raw), encoding="utf-8")
+    runtime = load_runtime_config(config_path)
+    first = application.run(runtime)
+    manifest = json.loads((Path(first["genetic_search"]["output"]) / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["diversity"]["enabled"]
+    assert manifest["diversity"]["rejected"]
+    original = pl.read_parquet(source)
+    original.with_columns([
+        pl.when(pl.col("trade_date") >= "2026-01-29")
+        .then(pl.col(name) * (pl.col("symbol").str.slice(-1).cast(pl.Int64) + 2))
+        .otherwise(pl.col(name)).alias(name)
+        for name in ("open", "high", "low", "close", "amount")
+    ]).write_parquet(source)
+    second = application.run(runtime)
+    assert second["genetic_search"]["selected"] == first["genetic_search"]["selected"]
+
+
 @pytest.mark.parametrize("strategy", ["random_gp", "warm_start"])
 def test_real_search_replays_frozen_factors_only_on_holdout_and_ignores_holdout_for_selection(
     tmp_path, monkeypatch, application, strategy,
@@ -140,11 +181,7 @@ def test_real_search_replays_frozen_factors_only_on_holdout_and_ignores_holdout_
     assert frozen["selected"] == selected
     assert frozen["alphas"][0] == runtime.raw["alphas"][0]
     assert len(frozen["alphas"]) == 3
-    assert any(
-        row["origin"] in {"mutation", "point_mutation", "crossover"}
-        for path in output.glob("generation_*.json")
-        for row in json.loads(path.read_text(encoding="utf-8"))["candidates"]
-    )
+    assert not list(output.glob("generation_*.json"))
     cutoff = datetime.fromisoformat(first["replay"]["publish_from"])
     assert cutoff.day == 29
     assert first["replay"]["warmup_bars"] == 28 * 6

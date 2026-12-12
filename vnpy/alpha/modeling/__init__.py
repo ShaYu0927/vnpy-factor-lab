@@ -1,3 +1,6 @@
+from importlib import import_module
+from typing import TYPE_CHECKING, Any
+
 from .modeling_alphalens_evaluator import AlphalensEvaluator, AlphalensReport
 from .modeling_alpha_analysis import (
     AlphaAnalysisReport,
@@ -7,8 +10,6 @@ from .modeling_alpha_analysis import (
 )
 from .modeling_artifact import ModelArtifact
 from .modeling_dataset import ChronologicalSplitter, DatasetSplit, ForwardReturnDatasetBuilder, FrameDataset
-from .modeling_evaluation import RegressionEvaluator
-from .modeling_evaluation import PredictionEvaluation, evaluate_predictions
 from .modeling_backtesting import RankingBacktestConfig, RankingBacktestResult, backtest_ranking
 from .modeling_factor_selection import (
     AlphaFactorSelector,
@@ -24,7 +25,13 @@ from .modeling_service import (
     ModelTrainingResult,
     ModelTrainingService,
 )
-from .modeling_workflow import AlphaModelWorkflow, TrainingResult
+from .modeling_workflow import (
+    AlphaModelWorkflow, FittedTrainingResult,
+    TrainingConfig, TrainingResult,
+)
+
+if TYPE_CHECKING:
+    from .modeling_evaluation import PredictionEvaluation, RegressionEvaluator, evaluate_predictions
 
 __all__ = [
     "AlphalensEvaluator",
@@ -53,9 +60,24 @@ __all__ = [
     "RegressionMetrics",
     "StandardFeaturePipeline",
     "TrainingResult",
+    "TrainingConfig",
+    "FittedTrainingResult",
     "PredictionEvaluation",
     "evaluate_predictions",
     "RankingBacktestConfig",
     "RankingBacktestResult",
     "backtest_ranking",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    """Load optional regression metrics when a caller uses their public API."""
+    if name not in {"PredictionEvaluation", "RegressionEvaluator", "evaluate_predictions"}:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module(".modeling_evaluation", __name__), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

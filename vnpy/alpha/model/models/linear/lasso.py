@@ -6,6 +6,8 @@ from vnpy.alpha.dataset.dataset_template import AlphaDataset
 from vnpy.alpha.model.model_template import AlphaModel
 from vnpy.alpha.dataset.dataset_utility import Segment
 from vnpy.alpha.alpha_logger import logger
+from vnpy.alpha.model.model_features import training_features
+from vnpy.alpha.model.model_reweighter import Reweighter, validate_weights
 
 
 class LassoModel(AlphaModel):
@@ -31,11 +33,11 @@ class LassoModel(AlphaModel):
         self.max_iter: int = max_iter
         self.random_state: int | None = random_state
 
-        self.model: Lasso = None
+        self.model: Lasso | None = None
 
         self.feature_names: list[str] = []
 
-    def fit(self, dataset: AlphaDataset) -> None:
+    def fit(self, dataset: AlphaDataset, reweighter: Reweighter | None = None) -> None:
         """
         Fit the model with dataset
 
@@ -51,7 +53,7 @@ class LassoModel(AlphaModel):
         df_train = df_train.sort(["datetime", "vt_symbol"])
 
         # Extract feature names
-        self.feature_names = df_train.columns[2:-1]
+        self.feature_names = training_features(dataset, df_train, reweighter)
 
         # Convert to numpy arrays
         X: np.ndarray = df_train.select(self.feature_names).to_numpy()
@@ -65,7 +67,8 @@ class LassoModel(AlphaModel):
             fit_intercept=False,
             copy_X=False
         )
-        self.model.fit(X, y)
+        weights = None if reweighter is None else validate_weights(reweighter(df_train), df_train.height)
+        self.model.fit(X, y, sample_weight=weights)
 
     def predict(self, dataset: AlphaDataset, segment: Segment) -> np.ndarray:
         """
@@ -97,7 +100,7 @@ class LassoModel(AlphaModel):
         df = df.sort(["datetime", "vt_symbol"])
 
         # Convert to numpy array
-        data: np.ndarray = df.select(df.columns[2: -1]).to_numpy()
+        data: np.ndarray = df.select(self.feature_names).to_numpy()
 
         # Return prediction results
         result: np.ndarray = self.model.predict(data)
@@ -112,6 +115,9 @@ class LassoModel(AlphaModel):
         of the LASSO model, showing only non-zero features
         sorted by absolute value.
         """
+        if self.model is None:
+            raise ValueError("model is not fitted yet!")
+
         # Get feature coefficients
         coef: np.ndarray = self.model.coef_
 
@@ -132,3 +138,12 @@ class LassoModel(AlphaModel):
 
         for name, importance in data:
             logger.info(f"{name}: {importance:.6f}")
+
+    def training_info(self) -> dict:
+        return {
+            "model_class": type(self).__name__,
+            "parameters": {"alpha": self.alpha, "max_iter": self.max_iter,
+                           "random_state": self.random_state},
+            "feature_names": self.feature_names,
+            "fitted": self.model is not None,
+        }

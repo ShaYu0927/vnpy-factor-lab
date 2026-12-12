@@ -113,6 +113,15 @@ def test_restricted_crossover_uses_same_path_and_never_changes_parents():
     assert crossover.cross(FieldNode("close"), FieldNode("volume")) is None
 
 
+def test_restricted_crossover_skips_edits_that_only_copy_the_other_parent():
+    left = parse("Mean(close, 1) + volume")
+    right = parse("Mean(open, 3) + volume")
+    legal_children = {parse("Mean(open, 1) + volume"), parse("Mean(close, 3) + volume")}
+    crossover = RestrictedCrossover(Random(32))
+    assert all(crossover.cross(left, right) in legal_children for _ in range(30))
+    assert crossover.cross(left, parse("Mean(open, 1) + volume")) is None
+
+
 def test_each_seed_runs_independently_and_first_expansion_only_uses_points(monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("warm-start must never grow arbitrary trees or subtrees")
@@ -161,23 +170,42 @@ def test_small_space_stops_with_best_available_population():
     history = engine.run()
     run = engine.seed_runs[0]
     assert len(history) == 2
-    assert run["stop_reason"] == "attempt_limit_reached"
+    assert run["stop_reason"] == "mutation_space_exhausted"
     assert run["generations"] == 1 and run["population_size"] == 2
-    assert run["history"][0]["attempts"] == 7
-    assert run["history"][0]["duplicates"] == 6
+    assert run["history"][0]["attempts"] == 1
+    assert run["history"][0]["duplicates"] == 0
     assert run["best"]["score"] == max(item.fitness.score for item in history)
+
+
+def test_first_generation_still_respects_attempt_budget():
+    engine = WarmStartEvolutionEngine(
+        SearchSpace(fields=("close", "open", "volume")),
+        options(attempts_per_generation=1), TrainingScorer(),
+        seed_alphas=[{"name": "price", "formula": "close"}],
+    )
+    assert len(engine.run()) == 2
+    run = engine.seed_runs[0]
+    assert run["stop_reason"] == "attempt_limit_reached"
+    assert run["history"][0]["attempts"] == 1
 
 
 @pytest.mark.parametrize(("crossover_probability", "operation"), [
     (0, "reproduction"), (1, "crossover"),
 ])
-def test_later_generations_follow_operation_probabilities(crossover_probability, operation):
+def test_later_generations_follow_operation_probabilities(crossover_probability, operation, monkeypatch):
     engine = WarmStartEvolutionEngine(
         SearchSpace(fields=("close", "open", "volume", "high"), windows=(1, 3)),
         options(generations=2, point_mutation_probability=0,
                 crossover_probability=crossover_probability),
         TrainingScorer(), seed_alphas=[{"name": "seed", "formula": "Mean(close, 1)"}],
     )
+    cross = RestrictedCrossover.cross
+
+    def cross_distinct_parents(self, left, right):
+        assert left != right
+        return cross(self, left, right)
+
+    monkeypatch.setattr(RestrictedCrossover, "cross", cross_distinct_parents)
     engine.run()
     first, second = engine.seed_runs[0]["history"]
     assert first["operations"] == {"point_mutation": first["attempts"]}
@@ -236,7 +264,7 @@ def test_invalid_seed_fitness_is_reported_without_random_fallback(replacement):
     json.dumps(engine.seed_admission, allow_nan=False)
 
 
-def test_invalid_offspring_fitness_is_cached_and_cannot_replace_valid_elite(monkeypatch):
+def test_invalid_first_generation_offspring_is_tried_once_and_cannot_replace_valid_elite(monkeypatch):
     scorer = TrainingScorer()
     original = scorer.score
 
@@ -251,9 +279,9 @@ def test_invalid_offspring_fitness_is_cached_and_cannot_replace_valid_elite(monk
     history = engine.run()
     assert len(history) == 1
     assert len(scorer.calls) == 2
-    assert engine.seed_runs[0]["history"][0]["invalid"] == 5
-    assert engine.seed_runs[0]["history"][0]["cache_hits"] == 4
-    assert engine.seed_runs[0]["stop_reason"] == "attempt_limit_reached"
+    assert engine.seed_runs[0]["history"][0]["invalid"] == 1
+    assert engine.seed_runs[0]["history"][0]["cache_hits"] == 0
+    assert engine.seed_runs[0]["stop_reason"] == "mutation_space_exhausted"
 
 
 def test_empty_invalid_and_out_of_budget_seeds_have_explicit_reasons():

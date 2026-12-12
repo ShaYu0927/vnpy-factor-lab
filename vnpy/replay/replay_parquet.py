@@ -31,23 +31,29 @@ class ParquetReplay:
     def setup_modules(self, frequency: str = DEFAULT_FREQUENCY, alphas=None, universe=None, optional_alphas=(),
                       publish_from: datetime | None = None, factor_pool: FrozenAlphaPool | None = None,
                       pool_factor_name: str = "synergy_score") -> None:
-        logger.debug("[replay/modules] starting factor and strategy modules frequency=%s", frequency)
         # A second run in the same interpreter must not retain the previous formulas/cache.
         for name in ("factor", "strategy"):
             if self.module_engine.is_module_started(name):
                 raise RuntimeError(f"cannot reconfigure running module: {name}")
         for name in ("factor", "strategy"):
-            if self.module_engine.module_exists(name):
-                self.module_engine.unregister_module(name)
-        self.register_factor_module(
-            frequency, alphas=alphas, universe=universe,
-            optional_alphas=optional_alphas, publish_from=publish_from,
-            factor_pool=factor_pool, pool_factor_name=pool_factor_name,
-        )
-        self.register_strategy_module()
+            if self.module_engine.module_exists(name) and not self.module_engine.unregister_module(name):
+                raise RuntimeError(f"could not unregister replay module: {name}")
 
-        for name in ("factor", "strategy"):
-            self.module_engine.start_module(name)
+        try:
+            self.register_factor_module(
+                frequency, alphas=alphas, universe=universe,
+                optional_alphas=optional_alphas, publish_from=publish_from,
+                factor_pool=factor_pool, pool_factor_name=pool_factor_name,
+            )
+            self.register_strategy_module()
+            for name in ("strategy", "factor"):
+                if not self.module_engine.start_module(name):
+                    raise RuntimeError(f"could not start replay module: {name}")
+        except Exception:
+            for name in ("factor", "strategy"):
+                if self.module_engine.module_exists(name) and not self.module_engine.unregister_module(name):
+                    logger.error("[replay/modules] could not roll back module=%s", name)
+            raise
 
     def register_factor_module(self, frequency: str, alphas=None, universe=None, optional_alphas=(),
                                publish_from: datetime | None = None, factor_pool: FrozenAlphaPool | None = None,
@@ -60,7 +66,7 @@ class ParquetReplay:
         if not alphas:
             logger.warning("[replay/factor] alphas=[]: replay will not calculate factors")
 
-        self.module_engine.register_module(
+        if not self.module_engine.register_module(
             name="factor",
             entry=factor_module_entry,
             config={
@@ -75,7 +81,8 @@ class ParquetReplay:
                 "factor_pool": factor_pool,
                 "pool_factor_name": pool_factor_name,
             },
-        )
+        ):
+            raise RuntimeError("could not register replay module: factor")
 
     def register_strategy_module(self) -> None:
         """
@@ -84,11 +91,12 @@ class ParquetReplay:
         if self.module_engine.module_exists("strategy"):
             return
 
-        self.module_engine.register_module(
+        if not self.module_engine.register_module(
             name="strategy",
             entry=strategy_engine_module_entry,
             config={"strategies": []},
-        )
+        ):
+            raise RuntimeError("could not register replay module: strategy")
 
     def post_bar(self, bar: BarData, source: str) -> bool:
         bar.source = source

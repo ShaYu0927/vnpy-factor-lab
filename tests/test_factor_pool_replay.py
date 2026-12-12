@@ -215,6 +215,14 @@ def test_real_ga_pool_exports_replays_and_reaches_a_subscribed_strategy(tmp_path
 
     monkeypatch.setattr(np.linalg, "solve", no_refit)
     runtime = load_runtime_config(config_path)
+    assert runtime.options.factor_pool is not None
+    assert runtime.options.factor_pool.path == pool_path
+    assert runtime.options.factor_pool.output_root == tmp_path / "replays"
+
+    def no_reparse(*args, **kwargs):
+        pytest.fail("pool configuration should already be parsed before replay")
+
+    monkeypatch.setattr("vnpy.config.config_runtime_config.parse_factor_pool_config", no_reparse)
     with ApplicationRuntime() as app:
         first = app.run(runtime)
         assert first["replay"]["factor_samples"] == first["replay"]["strategy_samples"] == len(received)

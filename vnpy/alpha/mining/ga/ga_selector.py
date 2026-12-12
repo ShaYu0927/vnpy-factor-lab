@@ -16,9 +16,11 @@ class Selector:
         self.random = random
         self.tournament_size = tournament_size
 
-    def select(self, population: Population) -> Individual:
-        if not population.members:
+    def select(self, population: Population, *, exclude: Individual | None = None) -> Individual:
+        members = population.members
+        if exclude is not None:
+            members = tuple(item for item in members if item is not exclude)
+        if not members:
             raise ValueError("cannot select a parent from an empty population")
-        contestants = self.random.sample(population.members,
-                                         min(self.tournament_size, len(population.members)))
+        contestants = self.random.sample(members, min(self.tournament_size, len(members)))
         return max(contestants, key=lambda item: item.fitness.score)
