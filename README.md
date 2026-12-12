@@ -4,6 +4,8 @@
 
 基于 vn.py 改造的量化研究项目，围绕本地 Parquet 行情、因子表达式计算、因子自动搜索及事件驱动的行情回放展开。
 
+主入口启用 `genetic_search` 时仅执行训练段 GP 搜索，在应用运行结果的 `genetic_search` 中返回 `EvolutionResult`。下文的候选冻结、留出段回放和相关文件记录对应此前的流程。
+
 本文记录项目现状和每日更新。设计方案与已实现功能分别标明，更新按日期倒序排列。
 
 ## 模型公共底座：复用已有有效因子
@@ -178,11 +180,7 @@ data/
 
 搜索主入口会在日志中记录 `[genetic/generation]` 和 `[genetic/replay]`，评价完成后记录 `[evaluation/complete]` 及报告目录。日志文件位于启动工作目录下的 `logs/`。
 
-仅调试搜索时，可运行下列独立入口。它返回内存结果并打印摘要，不启动回放，也不写入上述运行目录：
-
-```powershell
-python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime.json
-```
+GP 搜索复用主入口加载的运行配置。
 
 当前已完成算法约束、主入口接入及留出数据隔离的测试验证；尚未完成真实市场上与随机 GP 的等预算收益效果比较。策略模块目前提供因子事件接口，具体买卖规则、下单和成交闭环仍需接入。
 
@@ -305,7 +303,41 @@ flowchart LR
 
 公开契约集中在 [vnpy/alpha/alpha_domain.py](vnpy/alpha/alpha_domain.py)。`AlphaEngine.calculate_factors(MarketFrame)` 返回 `FactorFrame`；旧的 `calculate(DataFrame)` 仍返回 Polars 表。收益标签、评分、策略信号属于后续阶段，不放进这四个对象。
 
+## DuckDB 演化归档
+
+主入口默认将 GP 研究归档到 `data/evolution.duckdb`。路径由 `config/config_runtime.json` 中的 `genetic_search.database_path` 设置，设为 `null` 可关闭归档。运行编号通过 `EvolutionResult.archive_run_id` 返回。
+
+| 表或视图 | 内容 |
+| --- | --- |
+| `evolution_runs` | 运行状态、行情快照编号和时间切分 |
+| `evolution_generations` | 每代候选、统计摘要和已启用的 LLM 评审 |
+| `evolution_scores` | 公式、评分区间、Rank IC 和覆盖率 |
+| `evolution_factor_values` | 逐股逐日的因子值 |
+| `evolution_bars` | 按运行编号关联的 K 线 |
+
+运行结束后可以用下面的 SQL 查询一次已完成运行的因子走势，将结果交给 Plotly 绘图。
+
+```sql
+WITH latest AS (
+    SELECT run_id FROM evolution_runs
+    WHERE status = 'complete'
+    ORDER BY finished_at DESC
+    LIMIT 1
+)
+SELECT v.datetime, v.vt_symbol, s.formula, v.factor_value, b.close
+FROM evolution_factor_values AS v
+JOIN latest USING (run_id)
+JOIN evolution_scores AS s USING (run_id, evaluation_id)
+JOIN evolution_bars AS b USING (run_id, datetime, vt_symbol)
+WHERE s.segment = 'train' AND v.vt_symbol = 'SHSE.600000'
+ORDER BY v.datetime
+LIMIT 1000;
+```
+
+主入口复用进程内的行情快照，同一快照在数据库中只写一份。每次运行通过独立写线程和有界队列批量写入，退出前等待归档完成。同一进程可以并发提交写入，外部可视化进程在写入进程释放文件后打开数据库。
+
 ## 当前状态
+
 
 | 部分 | 状态 |
 | --- | --- |
@@ -780,14 +812,11 @@ Rank IC 使用 Alphalens 的 Spearman 截面相关；先剔除股票不足、因
 可直接使用 [config/config_runtime.json](config/config_runtime.json)：读取与基础配置相同的行情和 6 个 `alphas`，对准入的每个种子分别运行 3 轮进化，每个种群目标为 12 个个体、保留 1 个精英。此配置将搜索深度设为 5，以容纳 `volatility_5`，关闭独立随机公式生成。搜索仅在实际调用时执行：
 
 ```powershell
-# 只搜索并在内存中评价训练排名靠前的候选，打印各起点的停止原因
-python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime.json
-
-# 主入口默认执行热启动搜索、冻结候选、回放留出段并保存报告
+# 主入口按配置执行 GP 搜索
 python vnpy/vnpy_main.py
 ```
 
-命令行未提供的种群、代数、精英数及策略读取配置；可通过 `--population`、`--generations`、`--elite-size`、`--strategy` 覆盖。热启动配置中的关键参数如下：
+种群、代数、精英数及策略统一由配置文件的 `genetic_search.evolution` 提供。
 
 ```json
 {
@@ -821,7 +850,7 @@ python vnpy/vnpy_main.py
 
 ## 表达式树与遗传搜索部件
 
-遗传搜索的六个部件分别放在 `vnpy/alpha/mining/ga/` 下，`vnpy/alpha/mining/mining_evolution.py` 提供可复用搜索函数；`mining_replay.py` 将训练结果连接到主入口回放。独立命令行仍可只运行遗传搜索并在内存中返回结果：
+遗传搜索的六个部件分别放在 `vnpy/alpha/mining/ga/` 下，主入口调用 `vnpy/alpha/mining/mining_evolution.py` 中的搜索函数。
 
 | 部件 | 职责 |
 | --- | --- |
@@ -836,11 +865,7 @@ python vnpy/vnpy_main.py
 
 `random_gp` 策略的第一代先读取运行配置的 `alphas` 作为种子原型：解析表达树，按 `search_space` 的字段、算子、窗口、常数、深度、节点数和回看长度校验并去重，再用训练段评分。仅 `outcome=scored` 的种子按训练分数准入；种子多于种群容量时保留分数最高的个体，同分保持配置顺序。余下名额由同样通过校验与训练评分的随机候选补齐。`run()` 返回的 `EvolutionResult` 包含种子准入明细、候选和留出段评分。当前配置允许深度为 5 的 `volatility_5`；若降低 `max_depth`，它可能无法准入。
 
-在项目目录运行下面的命令，使用统一配置的沪深行情，产生 11 代、每代 100 个体、保留 10 个精英，合计 1000 个**新候选**：
-
-```powershell
-python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime.json --population 100 --generations 11 --elite-size 10 --strategy random_gp
-```
+如需按 11 代、每代 100 个体、保留 10 个精英的参数运行随机 GP，在配置文件中填写这些参数并将策略设为 `random_gp`，然后运行主入口。
 
 命令行仅打印训练与留出交易日数、准入种子数、候选数和最高训练分数；遗传搜索不会创建结果目录或写入 JSON 文件。遗传进化使用同一个 `time_split.train_fraction`，训练和留出样本统计也与报告共用 `alpha_sample_diagnostics.py`。2026-10-08 框架重构后的本机试运行生成 1000 个不同结构的候选（随机 188、变异 503、交叉 309），910 个达到有效训练评分条件。该次验证样本仅 100 只股票、56 个交易日，留出段较短；结构去重也不等于经济含义去重，不能将训练排名视为可交易因子。
 
@@ -867,6 +892,12 @@ python -m vnpy.alpha.mining.mining_evolution --config config/config_runtime.json
 进化循环只使用训练集得分，留出段不反馈给交叉变异。Rank IC 等用于评价因子与未来收益的关系；相关性指标本身不等同于交易收益。独立测试集、候选间相关性去重、价格复权核实、固定因子库及交易闭环仍待实现。
 
 ## 每日更新
+
+
+### 2026-12-12
+
+- 接入 DuckDB 归档，保存候选、评分、逐股逐日因子值和 K 线快照。62 项相关测试通过，并验证同一进程内两轮研究并发写入和共享快照去重。全市场规模的吞吐尚未压测。
+- 将主入口的遗传搜索分支直接接到 GP 搜索并返回演化结果，移除该分支的候选冻结、留出段回放和文件输出。
 
 ### 2026-10-22
 

@@ -1,4 +1,6 @@
-"""Training-only formula evaluation on one fixed set of cross sections."""
+"""
+@brief 在固定的训练截面上计算并评价协同池候选因子。
+"""
 
 from __future__ import annotations
 
@@ -19,6 +21,10 @@ from vnpy.alpha.mining.mining_schema import tree_fingerprint
 
 @dataclass(frozen=True)
 class PoolMetrics:
+    """
+    @brief 保存日均 IC、日均 Rank IC、每日 IC 的样本标准差、按天平均的平方误差和样本规模。
+    """
+
     mean_ic: float
     mean_rank_ic: float
     ic_std: float
@@ -27,16 +33,20 @@ class PoolMetrics:
     rows: int
 
     def as_dict(self) -> dict:
+        """
+        @brief 将协同池评价指标转换为字典。
+
+        @return 以指标字段名为键的字典。
+        """
         return asdict(self)
 
 
 class VnpyAlphaCalculator:
-    """Evaluate every proposal on identical training rows and dates.
+    """
+    @brief 在相同的训练日期和股票样本上评价每个候选公式。
 
-    Labels must include their actual exit_date. Future labels are removed before
-    selecting the fixed sample. Warmup is shared by all candidates. A candidate
-    with missing/nonfinite values or a constant daily cross section is rejected,
-    rather than changing the sample to improve its apparent contribution.
+    用标签的实际退出日期剔除跨越训练边界的样本，再应用统一的预热要求。
+    任一训练行的因子值缺失或非有限，或任一日的因子截面为常量时，拒绝该候选。
     """
 
     def __init__(
@@ -44,6 +54,19 @@ class VnpyAlphaCalculator:
         train_end: date | datetime, warmup_bars: int = 1,
         min_assets: int = 10, min_days: int = 10, cache_size: int = 32,
     ) -> None:
+        """
+        @brief 筛选固定训练截面并生成归一化的目标收益向量。
+
+        @param market 用于因子计算和统计历史长度的行情表。
+        @param labels 标签表，包含 datetime、vt_symbol、exit_date 和 label。
+        @param train_end 训练结束边界，信号时间和标签退出日期都须早于该值。
+        @param warmup_bars 每个样本至少需要的历史行情条数。
+        @param min_assets 每个有效截面至少需要的股票数，最小为 2。
+        @param min_days 固定训练样本至少需要的有效截面数。
+        @param cache_size 最多缓存的归一化因子向量数。
+        @return None。
+        @throws ValueError 参数或标签无效，或有效训练截面不足。
+        """
         for name, value in (("warmup_bars", warmup_bars), ("min_assets", min_assets),
                             ("min_days", min_days), ("cache_size", cache_size)):
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
@@ -88,7 +111,13 @@ class VnpyAlphaCalculator:
         self.target = self.normalize(self.sample["label"].to_numpy())
 
     def normalize(self, values: np.ndarray) -> np.ndarray:
-        """Center each daily cross section and scale it to unit L2 norm."""
+        """
+        @brief 逐日对截面去均值并缩放至单位 L2 范数。
+
+        @param values 与固定训练样本逐行对齐的一维有限数值数组。
+        @return 保持原样本顺序的只读归一化数组。
+        @throws ValueError 数组形状不匹配、包含非有限值或存在常量截面。
+        """
         values = np.asarray(values, dtype=float)
         if values.shape != (self.sample.height,) or not np.isfinite(values).all():
             raise ValueError("factor must be finite on every fixed training row")
@@ -99,6 +128,13 @@ class VnpyAlphaCalculator:
         return result
 
     def evaluate_alpha(self, alpha: Alpha) -> np.ndarray:
+        """
+        @brief 计算候选因子，将结果对齐到固定训练样本，并按公式指纹缓存。
+
+        @param alpha 待计算的因子定义。
+        @return 按训练样本顺序排列的只读归一化因子向量。
+        @throws ValueError 公式回看长度超过统一预热长度，或结果无法归一化。
+        """
         key = tree_fingerprint(alpha.parse())
         if key in self._cache:
             self._cache.move_to_end(key)
@@ -118,6 +154,13 @@ class VnpyAlphaCalculator:
         return normalized
 
     def metrics(self, prediction: np.ndarray) -> PoolMetrics:
+        """
+        @brief 分日计算预测与目标的 IC 和 Rank IC，并汇总指标。
+
+        @param prediction 与固定训练目标逐行对齐的有限预测值，可为组合因子得分。
+        @return PoolMetrics，包含相关性统计、平方误差总和除以训练日数后的值及样本规模。
+        @throws ValueError 预测数组形状与目标不匹配或含非有限值。
+        """
         prediction = np.asarray(prediction, dtype=float)
         if prediction.shape != self.target.shape or not np.isfinite(prediction).all():
             raise ValueError("prediction must be finite on the fixed training sample")
@@ -145,6 +188,11 @@ class VnpyAlphaCalculator:
         )
 
     def sample_metadata(self) -> dict:
+        """
+        @brief 汇总固定训练样本的边界、规模和筛选规则。
+
+        @return 包含训练截止时间、信号日期范围、最晚标签退出日期、样本规模和归一化规则的字典。
+        """
         return {
             "train_end_exclusive": self.train_end.isoformat(),
             "signal_start": self.sample["datetime"].min().isoformat(),

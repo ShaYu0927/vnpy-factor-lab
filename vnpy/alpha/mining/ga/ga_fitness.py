@@ -131,7 +131,23 @@ class FitnessEvaluator:
         self.training_labels = self.labels.filter(pl.col("exit_date") < self.split_date)
         self.holdout_labels = self.labels.filter(pl.col("datetime") >= self.split_date)
 
+    on_score = None
+
     def score(self, tree: Node, *, holdout: bool = False) -> Fitness:
+        """Score a formula and forward its calculated values to the optional archive."""
+        if self.on_score is None:
+            return self._score(tree, holdout=holdout)
+        values = None
+
+        def collect(frame):
+            nonlocal values
+            values = frame.select("datetime", "vt_symbol", "fitness")
+
+        result = self._score(tree, holdout=holdout, collect=collect)
+        self.on_score(tree, "holdout" if holdout else "train", result, values)
+        return result
+
+    def _score(self, tree: Node, *, holdout: bool, collect=None) -> Fitness:
         """
         评价一个因子表达式。
 
@@ -161,6 +177,8 @@ class FitnessEvaluator:
             
             # 计算各个日期、各只股票的因子值。
             factors = alpha_engine.calculate(market)
+            if collect is not None:
+                collect(factors.filter(pl.col("datetime") >= self.split_date) if holdout else factors)
             
             # 以标签为基础，关联历史数据数量和因子值。
             # 使用左连接，保留缺少历史记录或因子值的标签行，

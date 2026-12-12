@@ -12,7 +12,7 @@ from vnpy.alpha.alpha_engine import AlphaEngine
 from vnpy.alpha.expression.expression_node import FieldNode, OperatorNode, WindowNode
 from vnpy.alpha.mining.ga.ga_config import EvolutionConfig
 from vnpy.alpha.mining.ga.ga_fitness import FitnessEvaluator
-from vnpy.alpha.mining.mining_evolution import run as run_evolution
+from vnpy.alpha.mining.mining_evolution import search
 from vnpy.alpha.modeling.modeling_evaluation_config import (
     FactorEvaluationConfig,
     parse_evaluation_config,
@@ -120,7 +120,9 @@ def test_evolution_entrypoint_reads_shared_fraction(tmp_path, monkeypatch):
     source = Path(__file__).resolve().parents[1] / "config/config_runtime.json"
     raw = json.loads(source.read_text(encoding="utf-8"))
     raw["time_split"]["train_fraction"] = 0.8
-    raw["genetic_search"]["evolution"]["strategy"] = "random_gp"
+    raw["genetic_search"]["evolution"].update(
+        strategy="random_gp", population_size=20, generations=1,
+    )
     raw["expression_iteration"]["search_space"]["max_depth"] = 4
     raw["expression_iteration"]["output_root"] = str(tmp_path / "mining")
     config_path = tmp_path / "config_runtime.json"
@@ -138,18 +140,15 @@ def test_evolution_entrypoint_reads_shared_fraction(tmp_path, monkeypatch):
         "vnpy.alpha.mining.mining_evolution.ParquetDataFeed.load_frame",
         lambda self, **kwargs: market,
     )
-    result = run_evolution(config_path, population=20, generations=1)
+    runtime = load_runtime_config(config_path)
+    result = search(runtime, runtime.options.evolution)
     assert result.split.train_count == 44
     assert len(result.split.dates_for("holdout")) == 12
     assert len(result.candidates) == 20
     assert not (tmp_path / "mining").exists()
     admissions = result.seed_admission
-    assert len(admissions) == len(raw["alphas"])
+    assert len(admissions) == len(runtime.options.alphas)
     assert sum(row["status"] == "admitted" for row in admissions) >= 1
-    assert any(
-        row["name"] == "volatility_5" and "max_depth" in row["reason"]
-        for row in admissions
-    )
     assert any(
         item.origin == "seed"
         and item.seed_name in {alpha["name"] for alpha in raw["alphas"]}

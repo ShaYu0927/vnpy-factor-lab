@@ -1,4 +1,4 @@
-"""Exercise the bridge from genetic offspring to actual holdout FACTOR events."""
+"""Exercise GP search dispatch, candidate selection and configuration."""
 
 from datetime import datetime, timedelta
 import json
@@ -12,7 +12,6 @@ from vnpy.alpha.alpha_engine import AlphaEngine
 from vnpy.alpha.alpha_formula import Alpha
 from vnpy.alpha.alpha_time_split import TimeSplitConfig
 from vnpy.alpha.expression.expression_node import FieldNode
-from vnpy.alpha.mining.ga.ga_fitness import FitnessEvaluator
 from vnpy.alpha.mining.ga.ga_population import Fitness, Individual
 from vnpy.alpha.mining.mining_diversity import TrainingDiversity
 from vnpy.alpha.mining.mining_replay import (
@@ -20,8 +19,6 @@ from vnpy.alpha.mining.mining_replay import (
 )
 from vnpy.alpha.mining.mining_schema import Candidate
 from vnpy.config.config_runtime_config import load_runtime_config
-from vnpy.datafeed.datafeed_data_parquet_feed import ParquetDataFeed
-from vnpy.factor.factor_realtime_module import RealtimeFactorModule
 
 
 @pytest.fixture
@@ -124,116 +121,25 @@ def test_diversity_filters_correlated_rankings_and_records_rejections():
     assert audit[0]["absolute_correlation"] == pytest.approx(1)
 
 
-def test_diverse_selection_uses_training_only(tmp_path, application):
-    config_path, source = write_runtime(tmp_path)
-    raw = json.loads(config_path.read_text(encoding="utf-8"))
-    raw["genetic_search"]["diversity"] = {"enabled": True, "max_correlation": .9}
-    raw["factor_evaluation"]["enabled"] = False
-    config_path.write_text(json.dumps(raw), encoding="utf-8")
-    runtime = load_runtime_config(config_path)
-    first = application.run(runtime)
-    manifest = json.loads((Path(first["genetic_search"]["output"]) / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["diversity"]["enabled"]
-    assert manifest["diversity"]["rejected"]
-    original = pl.read_parquet(source)
-    original.with_columns([
-        pl.when(pl.col("trade_date") >= "2026-01-29")
-        .then(pl.col(name) * (pl.col("symbol").str.slice(-1).cast(pl.Int64) + 2))
-        .otherwise(pl.col(name)).alias(name)
-        for name in ("open", "high", "low", "close", "amount")
-    ]).write_parquet(source)
-    second = application.run(runtime)
-    assert second["genetic_search"]["selected"] == first["genetic_search"]["selected"]
-
-
 @pytest.mark.parametrize("strategy", ["random_gp", "warm_start"])
-def test_real_search_replays_frozen_factors_only_on_holdout_and_ignores_holdout_for_selection(
-    tmp_path, monkeypatch, application, strategy,
-):
-    config_path, source = write_runtime(tmp_path)
+def test_application_runs_gp_search_only(tmp_path, monkeypatch, application, strategy):
+    config_path, _ = write_runtime(tmp_path)
     raw = json.loads(config_path.read_text(encoding="utf-8"))
-    if strategy == "warm_start":
-        raw["genetic_search"]["evolution"].update(
-            strategy=strategy, population_size=5, elite_size=1, attempts_per_generation=100,
-        )
-        config_path.write_text(json.dumps(raw), encoding="utf-8")
-    runtime = load_runtime_config(config_path)
-    engine = application.module_engine
-    published = []
-    original_publish = RealtimeFactorModule._publish_sample
-    original_score = FitnessEvaluator.score
+    raw["genetic_search"]["evolution"]["strategy"] = strategy
+    config_path.write_text(json.dumps(raw), encoding="utf-8")
 
-    def capture(self, event, sample, result):
-        published.append(sample)
-        original_publish(self, event, sample, result)
+    def unexpected_replay(*args, **kwargs):
+        pytest.fail("GP search should not start replay")
 
-    def training_only(self, tree, *, holdout=False):
-        assert not holdout, "holdout scores must not feed genetic selection"
-        return original_score(self, tree)
-
-    monkeypatch.setattr(RealtimeFactorModule, "_publish_sample", capture)
-    monkeypatch.setattr(FitnessEvaluator, "score", training_only)
-    first = application.run(runtime)
-    selected = first["genetic_search"]["selected"]
-    output = Path(first["genetic_search"]["output"])
-    frozen = json.loads((output / "alphas.selected.json").read_text(encoding="utf-8"))
-    assert len(selected) == 2
-    assert frozen["selected"] == selected
-    assert frozen["alphas"][0] == runtime.raw["alphas"][0]
-    assert len(frozen["alphas"]) == 3
-    assert not list(output.glob("generation_*.json"))
-    cutoff = datetime.fromisoformat(first["replay"]["publish_from"])
-    assert cutoff.day == 29
-    assert first["replay"]["warmup_bars"] == 28 * 6
-    assert first["replay"]["replay_bars"] == 12 * 6
-    assert first["replay"]["factor_samples"] == 12 * 6
-    assert first["replay"]["strategy_samples"] == 12 * 6
-    assert len(published) == 12 * 6
-    assert min(sample.datetime for sample in published) == cutoff
-    first_mean = published[0].features["mean3"]
-
-    market = ParquetDataFeed(runtime.parquet.root).load_frame(
-        start=runtime.parquet.start, end=runtime.parquet.end, markets="SHSE",
-    )
-    calculated = AlphaEngine([Alpha(**row) for row in frozen["alphas"]]).calculate(market)
-    expected = {
-        (row["datetime"], row["vt_symbol"]): row for row in calculated.iter_rows(named=True)
-    }
-    for sample in published:
-        row = expected[(sample.datetime, sample.symbol)]
-        for alpha in frozen["alphas"]:
-            assert sample.features[alpha["name"]] == pytest.approx(row[alpha["name"]])
-    assert engine.get_context("factor").get_state("warmup_samples") > 0
-    assert not engine.is_module_started("factor")
-    assert not engine.is_module_started("strategy")
-    manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["status"] == "complete"
-    if strategy == "warm_start":
-        assert len(manifest["seed_runs"]) == 1
-        assert manifest["seed_runs"][0]["seed_name"] == "mean3"
-        assert manifest["seed_runs"][0]["best"]["score"] >= manifest["seed_admission"][0]["training_score"]
-    report = Path(first["evaluation"]["output"])
-    report_manifest = json.loads((report / "manifest.json").read_text(encoding="utf-8"))
-    assert report_manifest["alphas"] == frozen["alphas"]
-    assert report_manifest["time_split"] == frozen["time_split"]
-
-    # Alter every holdout price while leaving all training rows untouched.
-    original = pl.read_parquet(source)
-    changed = original.with_columns([
-        pl.when(pl.col("trade_date") >= cutoff.date().isoformat())
-        .then(pl.col(name) * (pl.col("symbol").str.slice(-1).cast(pl.Int64) + 2))
-        .otherwise(pl.col(name)).alias(name)
-        for name in ("open", "high", "low", "close", "amount")
-    ])
-    changed.write_parquet(source)
-    published.clear()
-    second = application.run(runtime)
-    assert second["genetic_search"]["selected"] == selected
-    assert second["genetic_search"]["output"] != str(output)
-    assert second["replay"]["strategy_samples"] == 12 * 6
-    assert len(published) == 12 * 6
-    assert all(sample.datetime >= cutoff for sample in published)
-    assert published[0].features["mean3"] != pytest.approx(first_mean)
+    monkeypatch.setattr(application.replay, "run", unexpected_replay)
+    response = application.run(load_runtime_config(config_path))
+    assert set(response) == {"genetic_search"}
+    result = response["genetic_search"]
+    assert result.candidates
+    assert result.split.train_count == 28
+    assert result.holdout == ()
+    assert not (tmp_path / "evolution").exists()
+    assert not (tmp_path / "evaluation").exists()
 
 
 def test_disabled_genetic_search_preserves_regular_replay(tmp_path, application):
@@ -249,20 +155,34 @@ def test_disabled_genetic_search_preserves_regular_replay(tmp_path, application)
     assert not (tmp_path / "evolution").exists()
 
 
-def test_replay_failure_is_recorded_without_a_complete_manifest(tmp_path, monkeypatch, application):
+def test_gp_archive_persists_values_and_reuses_market_cache(tmp_path, application):
+    import duckdb
+
     config_path, _ = write_runtime(tmp_path)
+    raw = json.loads(config_path.read_text(encoding="utf-8"))
+    raw["genetic_search"]["database_path"] = "research.duckdb"
+    config_path.write_text(json.dumps(raw), encoding="utf-8")
+    config = load_runtime_config(config_path)
+    first = application.run(config)["genetic_search"]
+    second = application.run(config)["genetic_search"]
 
-    def fail(*args, **kwargs):
-        raise RuntimeError("replay failed for test")
-
-    monkeypatch.setattr(application.replay, "run", fail)
-    with pytest.raises(RuntimeError, match="replay failed for test"):
-        application.run(load_runtime_config(config_path))
-    path = next((tmp_path / "evolution").glob("*/manifest.json"))
-    manifest = json.loads(path.read_text(encoding="utf-8"))
-    assert manifest["status"] == "failed"
-    assert "replay failed for test" in manifest["error"]
-    assert (path.parent / "alphas.selected.json").is_file()
+    with duckdb.connect(str(tmp_path / "research.duckdb"), read_only=True) as connection:
+        runs = connection.execute(
+            "SELECT run_id, snapshot_id, status FROM evolution_runs"
+        ).fetchall()
+        assert {row[0] for row in runs} == {first.archive_run_id, second.archive_run_id}
+        assert len({row[1] for row in runs}) == 1
+        assert runs[0][1] is not None
+        assert {row[2] for row in runs} == {"complete"}
+        assert connection.execute("SELECT count(*) FROM evolution_bars").fetchone()[0] == 480
+        assert connection.execute("SELECT count(*) FROM evolution_snapshot_bars").fetchone()[0] == 240
+        assert connection.execute("SELECT count(*) FROM evolution_generations").fetchone()[0] > 0
+        values = connection.execute("""
+            SELECT count(*) FROM evolution_factor_values JOIN evolution_scores
+            USING (run_id, evaluation_id)
+            WHERE segment = 'train' AND factor_value IS NOT NULL
+        """).fetchone()[0]
+        assert values > 0
 
 
 @pytest.mark.parametrize("raw", [

@@ -1,0 +1,7 @@
+{
+  "base_url": "https://new-api.joynile.com/v1",
+  "model": "gpt-6.2-sol",
+  "api_key_env": "OPENAI_API_KEY",
+  "timeout_seconds": 30,
+  "knowledge_path": "financial_knowledge.example.json"
+}

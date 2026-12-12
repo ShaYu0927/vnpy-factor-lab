@@ -1,4 +1,6 @@
-"""Dispatch configured workflows and manage application resources."""
+"""
+@brief 按运行配置调度因子研究任务，并管理事件引擎和行情资源。
+"""
 
 from __future__ import annotations
 
@@ -6,7 +8,8 @@ from types import TracebackType
 
 from vnpy.alpha.alpha_engine import AlphaEngine
 from vnpy.alpha.mining import mining_runtime
-from vnpy.alpha.mining.mining_replay import run_genetic_replay
+from vnpy.alpha.mining.mining_evolution import search
+from vnpy.common.common_logger import get_logger
 from vnpy.alpha.modeling.modeling_event_runtime import register_model_module
 from vnpy.alpha.modeling.modeling_runtime_evaluation import run_factor_evaluation
 from vnpy.config.config_runtime_config import RunMode, RuntimeConfig
@@ -20,20 +23,45 @@ from vnpy.replay.replay_parquet import ParquetReplay, parse_symbols
 
 
 class ApplicationRuntime:
-    """Keep one module engine across runs; release it when the application exits."""
+    """
+    @brief 在多次运行间复用事件引擎，并在应用退出时释放资源。
+    """
 
     def __init__(self, module_engine: ModuleEngine | None = None) -> None:
+        """
+        @brief 初始化应用运行时和 Parquet 行情回放器。
+
+        @param module_engine 可选的事件引擎，传入 None 时创建一个新引擎。
+        @return None。
+        """
         self.module_engine = module_engine if module_engine is not None else ModuleEngine()
         self.replay = ParquetReplay(self.module_engine)
 
     def __enter__(self) -> ApplicationRuntime:
+        """
+        @brief 进入应用运行上下文。
+
+        @return 当前应用运行时实例。
+        """
         return self
 
     def __exit__(self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None,) -> None:
+        """
+        @brief 退出运行上下文并清理资源。
+
+        @param exc_type 上下文中抛出的异常类型，正常退出时为 None。
+        @param exc_value 异常实例，正常退出时为 None。
+        @param traceback 异常回溯，正常退出时为 None。
+        @return None，原异常继续向调用方传播。
+        """
         self.close()
 
     def close(self) -> None:
-        """Stop event workers and release the cached market snapshot."""
+        """
+        @brief 停止模块工作线程并注销行情模块，释放缓存的行情快照。
+
+        @return None。
+        """
         try:
             self.module_engine.stop_all()
         finally:
@@ -41,14 +69,11 @@ class ApplicationRuntime:
 
     def run(self, config: RuntimeConfig) -> dict | None:
         """
-        根据配置执行全市场批量计算、Parquet 导入或历史数据回放。
+        @brief 根据配置执行因子池回放、GP 搜索、历史批量计算、Parquet 导入或普通回放。
 
-        启用 factor_pool 时加载冻结组合，沿用因子与策略事件链发布组合因子。
-        启用 genetic_search 时先按训练评分冻结候选，再预热历史并回放留出段。
-        否则解析固定公式，按 expression_iteration 配置生成并合并候选。
-        启用 history_batch 时直接读取列式行情并计算全部因子。
-        启用 parquet_import 时导入行情并计算全部公式；否则将同一组
-        公式送入现有因子、策略事件链。未启用表达式迭代时沿用固定公式。
+        @param config 本次运行的行情、因子及工作流配置。
+        @return 所选分支的结果字典。GP 分支在 genetic_search 键下返回
+            EvolutionResult。仅执行 Parquet 导入及因子计算时返回 None。
         """
         if config.mode != RunMode.PARQUET:
             raise ValueError("only local parquet mode is supported")
@@ -58,9 +83,18 @@ class ApplicationRuntime:
         if options.factor_pool is not None:
             return run_pool_replay(config, options.factor_pool, replay=self.replay.run)
         if options.genetic_search is not None:
-            return run_genetic_replay(config, options.genetic_search, replay=self.replay.run)
+            # GP 分支在训练段完成演化后直接返回候选和诊断。
+            result = search(
+                config, options.genetic_search.evolution, evaluate_holdout=False,
+                module_engine=self.module_engine,
+            )
+            get_logger("main.genetic_search").info(
+                "GP search completed with %d candidates", len(result.candidates),
+            )
+            return {"genetic_search": result}
 
         evaluation = options.factor_evaluation
+        # 批量计算、导入计算和普通回放共用解析后的因子配置。
         resolved = mining_runtime.prepare_runtime_alphas(config)
         raw_alphas = resolved.as_config()
         alpha_engine = None
@@ -73,6 +107,7 @@ class ApplicationRuntime:
             if alpha_engine is None:
                 raise ValueError("history batch requires at least one alpha")
             if options.modeling.get("enabled", False):
+                # 先启动模型模块，批量因子就绪后由事件触发训练。
                 register_model_module(self.module_engine, options.modeling)
                 return run_batch_via_events(self.module_engine, config, batch_options,
                                             alpha_engine, raw_alphas, evaluation=evaluation,

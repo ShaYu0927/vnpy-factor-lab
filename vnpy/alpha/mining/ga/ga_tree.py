@@ -1,17 +1,22 @@
-"""表达树遍历和替换工具；替换时返回新树，不修改原树。"""
+"""
+@brief 提供因子表达式树的遍历、子树替换和行情字段检查。
+"""
 
 from __future__ import annotations
-
-from vnpy.alpha.expression.expression_node import FieldNode, Node, OperatorNode
-
-
 from collections.abc import Iterator
-
 from vnpy.alpha.expression.expression_node import FieldNode, Node, OperatorNode
 
 
-def _replace(node: Node, path: tuple[int, ...], replacement: Node,) -> Node:
-    """替换指定路径上的子树，保留原树"""
+def _replace(node: Node, path: tuple[int, ...], replacement: Node) -> Node:
+    """
+    @brief 替换指定位置的子树，只重建发生变化的路径。
+
+    @param node 当前表达式树的根节点。
+    @param path 从根开始的零基参数下标序列，空元组表示根节点。
+    @param replacement 替换到目标位置的节点或子树。
+    @return 替换后的根节点，目标子树与替换内容相等时返回原根节点。
+    @throws ValueError 路径越过叶节点，或包含非法或越界的下标。
+    """
     if not path:
         # 相同内容不必创建新树。
         return node if node == replacement else replacement
@@ -43,8 +48,17 @@ def _replace(node: Node, path: tuple[int, ...], replacement: Node,) -> Node:
     return OperatorNode(node.name, tuple(children))
 
 
-def _nodes(node: Node, path: tuple[int, ...] = (),) -> Iterator[tuple[tuple[int, ...], Node]]:
-    """按先序遍历返回节点路径及节点"""
+def _nodes(
+    node: Node,
+    path: tuple[int, ...] = (),
+) -> Iterator[tuple[tuple[int, ...], Node]]:
+    """
+    @brief 先访问当前节点，再按参数顺序递归遍历子节点。
+
+    @param node 开始遍历的节点。
+    @param path 当前节点的路径前缀，默认空元组表示根节点。
+    @return 逐项产出（节点路径，节点）的迭代器。
+    """
     yield path, node
 
     if isinstance(node, OperatorNode):
@@ -53,10 +67,12 @@ def _nodes(node: Node, path: tuple[int, ...] = (),) -> Iterator[tuple[tuple[int,
 
 
 def _field_dependent(node: Node) -> bool:
-    """检查当前树是否包含行情字段节点，不进行数学化简。"""
-    return any(
-        isinstance(child, FieldNode)
-        for child in node.walk()
-    )
+    """
+    @brief 按节点类型检查表达式树是否包含行情字段。
+
+    @param node 待检查的表达式树根节点。
+    @return 存在 FieldNode 时返回 True，否则返回 False。
+    """
+    return any(isinstance(child, FieldNode) for child in node.walk())
 
 

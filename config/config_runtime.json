@@ -5,6 +5,8 @@
   },
   "genetic_search": {
     "enabled": true,
+    "database_path": "../data/evolution.duckdb",
+    "llm_config": null,
     "select_top": 5,
     "output_root": "../data/alpha_warm_start",
     "evolution": {

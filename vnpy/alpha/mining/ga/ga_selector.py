@@ -15,6 +15,7 @@ class Selector:
             raise ValueError("tournament_size must be positive")
         self.random = random
         self.tournament_size = tournament_size
+        self.review_priorities: dict[str, int] = {}
 
     def select(self, population: Population, *, exclude: Individual | None = None) -> Individual:
         members = population.members
@@ -23,4 +24,14 @@ class Selector:
         if not members:
             raise ValueError("cannot select a parent from an empty population")
         contestants = self.random.sample(members, min(self.tournament_size, len(members)))
-        return max(contestants, key=lambda item: item.fitness.score)
+        best = max(contestants, key=lambda item: item.fitness.score)
+        if not self.review_priorities:
+            return best
+        minimum_score = best.fitness.score - abs(best.fitness.score) * 0.05
+        return max(
+            (item for item in contestants if item.fitness.score >= minimum_score),
+            key=lambda item: (
+                self.review_priorities.get(item.candidate.fingerprint, 0),
+                item.fitness.score,
+            ),
+        )

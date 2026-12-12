@@ -21,6 +21,8 @@ class GeneticReplayConfig:
     select_top: int
     output_root: str
     diversity_threshold: float | None = None
+    llm_config: Path | None = None
+    database_path: Path | None = None
 
 
 def parse_genetic_replay_config(raw: object, config_dir: Path, time_split: TimeSplitConfig,) -> GeneticReplayConfig | None:
@@ -31,7 +33,7 @@ def parse_genetic_replay_config(raw: object, config_dir: Path, time_split: TimeS
         raise ValueError("genetic_search.enabled must be a boolean")
     if not enabled:
         return None
-    if set(raw) - {"enabled", "evolution", "select_top", "output_root", "diversity"}:
+    if set(raw) - {"enabled", "evolution", "select_top", "output_root", "diversity", "llm_config", "database_path"}:
         raise ValueError("unknown genetic_search option")
     evolution = parse_evolution_config(raw.get("evolution", {}), train_fraction=time_split.train_fraction)
     select_top = raw.get("select_top", 5)
@@ -49,7 +51,20 @@ def parse_genetic_replay_config(raw: object, config_dir: Path, time_split: TimeS
     threshold = diversity.get("max_correlation", 0.9)
     if not isinstance(enabled_diversity, bool) or isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not 0 < threshold <= 1:
         raise ValueError("diversity requires a boolean enabled and max_correlation in (0, 1]")
-    return GeneticReplayConfig(evolution, select_top, str(root.resolve()), float(threshold) if enabled_diversity else None)
+    llm_config = raw.get("llm_config")
+    if llm_config is not None:
+        if not isinstance(llm_config, str) or not llm_config.strip():
+            raise ValueError("genetic_search.llm_config must be a path or null")
+        if evolution.strategy != "warm_start":
+            raise ValueError("LLM review requires the warm_start strategy")
+        llm_config = (config_dir / Path(llm_config.strip()).expanduser()).resolve()
+    database_path = raw.get("database_path")
+    if database_path is not None:
+        if not isinstance(database_path, str) or not database_path.strip():
+            raise ValueError("genetic_search.database_path must be a path or null")
+        database_path = (config_dir / Path(database_path.strip()).expanduser()).resolve()
+    return GeneticReplayConfig(evolution, select_top, str(root.resolve()),
+                               float(threshold) if enabled_diversity else None, llm_config, database_path)
 
 
 @dataclass(frozen=True)
