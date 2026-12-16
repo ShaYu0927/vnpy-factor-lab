@@ -10,6 +10,8 @@
 
 ## 单只股票的时序模型
 
+想了解预测原理，先读 [Kronos 论文学习笔记](docs/kronos_study.md)。笔记通过单股日线示例解释量价编码、因果注意力与下一根 K 线的生成，并给出源码阅读顺序和验证练习。
+
 框架按单只股票的日线构建历史窗口，默认用前 60 根 K 线预测下一根的开盘价、最高价、最低价、收盘价、成交量和成交额。
 原有因子回归继续使用 `AlphaModel`。时序模型通过 [create_time_series_model](vnpy/alpha/model/model_factory.py) 创建，支持以下两种用法。
 
@@ -407,6 +409,7 @@ LIMIT 1000;
 | 固定因子库导出与加载 | 已完成设计，尚未实现 |
 | 因子回归 | 支持历史批量因子训练和预测，默认 GP 搜索不会自动触发训练 |
 | [单股时序模型](#单只股票的时序模型) | 独立运行，已验证岭回归训练、保存与多步预测。Kronos 仅完成预测接口适配 |
+| [Kronos 论文学习笔记](docs/kronos_study.md) | 对照论文、官方源码和本项目，说明单股日线的预测与评价方法 |
 
 “已有代码”表示仓库中存在相应实现，不代表已完成本机端到端运行验证。
 
@@ -950,6 +953,7 @@ python vnpy/vnpy_main.py
 
 **主要改动**
 
+- 整理 [Kronos 论文学习笔记](docs/kronos_study.md)，区分论文的多步实验与本项目的单步预测，补充复习题及验证方法。
 - 新增 [单股时序数据集](vnpy/alpha/dataset/dataset_time_series.py)、[训练与预测工作流](vnpy/alpha/modeling/modeling_time_series.py) 和 [独立实验入口](vnpy/alpha/modeling/modeling_series_experiment.py)。支持滚动历史窗口、多步目标、分字段误差及模型保存与加载。
 - 在 [模型基类](vnpy/alpha/model/model_template.py) 下分别定义时序预测和可训练时序模型接口，保留原有因子回归。两条流程共用 [日期切分边界](vnpy/alpha/modeling/modeling_dataset.py)，Alphalens 改为生成报告时加载。
 - 增加岭回归基线和 Kronos 预测适配器。预测表保留观察截止日期、目标日期、量价预测以及相对观察截止日的收盘涨跌幅和成交量变化率。
