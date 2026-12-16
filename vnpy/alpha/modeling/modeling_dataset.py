@@ -151,6 +151,14 @@ class ChronologicalSplitter:
         self.valid_ratio = valid_ratio
         self.purge_horizon = purge_horizon
 
+    def boundaries(self, count: int) -> tuple[int, int]:
+        """First validation and test indices on the complete calendar."""
+        if count < 3:
+            raise ValueError("not enough labeled dates to split train/valid/test data")
+        train_end = max(1, int(count * self.train_ratio))
+        valid_end = min(count - 1, max(train_end + 1, int(count * (self.train_ratio + self.valid_ratio))))
+        return train_end, valid_end
+
     def split(self, frame: pl.DataFrame, *, sessions: Sequence | None = None) -> DatasetSplit:
         # 获取所有交易日期，并按时间排序
         dates = (
@@ -158,18 +166,9 @@ class ChronologicalSplitter:
             if sessions is not None
             else frame["datetime"].unique().sort().to_list()
         )
-        if len(dates) < 3:
-            raise ValueError("not enough labeled dates to split train/valid/test data")
+        train_end, valid_end = self.boundaries(len(dates))
 
         if "_label_end_datetime" in frame.columns:
-            train_end = max(1, int(len(dates) * self.train_ratio))
-            valid_end = min(
-                len(dates) - 1,
-                max(
-                    train_end + 1,
-                    int(len(dates) * (self.train_ratio + self.valid_ratio)),
-                ),
-            )
             valid_start, test_start = dates[train_end], dates[valid_end]
             train = frame.filter(
                 (pl.col("datetime") < valid_start)
@@ -224,12 +223,6 @@ class ChronologicalSplitter:
             )
             test = frame.filter(pl.col("datetime") >= dates[test_start])
         else:
-            train_end = max(1, int(len(dates) * self.train_ratio))
-            valid_end = max(
-                train_end + 1,
-                int(len(dates) * (self.train_ratio + self.valid_ratio)),
-            )
-            valid_end = min(valid_end, len(dates) - 1)
             train = frame.filter(pl.col("datetime") <= dates[train_end - 1])
             valid = frame.filter(
                 (pl.col("datetime") > dates[train_end - 1])

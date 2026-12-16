@@ -1,6 +1,18 @@
 """Construct model algorithms without coupling them to the common workflow."""
 
-from .model_template import AlphaModel
+from vnpy.alpha.dataset.dataset_time_series import WindowSpec
+from .model_template import AlphaModel, TimeSeriesModel
+
+
+def create_time_series_model(name: str, spec: WindowSpec = WindowSpec(), **parameters) -> TimeSeriesModel:
+    """Keep multi-step forecasts separate from single-score AlphaModel callers."""
+    from .models.models_time_series import KronosAdapter, WindowRidge
+
+    if name == "kronos":
+        return KronosAdapter(spec, **parameters)
+    if name == "ridge":
+        return WindowRidge(spec, **parameters)
+    raise ValueError(f"unknown time series model {name!r}, use kronos or ridge")
 
 
 def create_model(name: str = "linear", **parameters) -> AlphaModel:
@@ -57,22 +69,9 @@ def create_model(name: str = "linear", **parameters) -> AlphaModel:
         from sklearn.ensemble import RandomForestRegressor
         from .models.models_sklearn_model import SklearnModel
 
-        # 为随机森林补充默认参数。
-        if name == "random_forest":
-            parameters = {
-                "n_estimators": 100,  # 默认训练 100 棵决策树。
-                "random_state": 42,   # 固定随机种子，便于复现实验。
-                "n_jobs": 1,          # 使用单个任务执行，不启用并行。
-                **parameters,        # 调用方传入的同名参数覆盖以上默认值。
-            }
+        defaults = {"n_estimators": 100, "random_state": 42, "n_jobs": 1}
+        return SklearnModel(RandomForestRegressor(**{**defaults, **parameters}))
 
-        # 根据名称选择算法类，展开参数创建实例，
-        # 再用 SklearnModel 衔接项目的数据读取、训练和预测接口。
-        return SklearnModel(
-            RandomForestRegressor(**parameters)
-        )
-
-    # 名称不属于以上六种模型时，给出明确的错误提示。
     raise ValueError(
         f"unknown model {name!r}; use linear, lasso, ridge, ridge_custom, random_forest, lightgbm or mlp"
     )

@@ -8,8 +8,6 @@ from multiprocessing.context import BaseContext
 import polars as pl
 import pandas as pd
 from tqdm import tqdm
-from alphalens.utils import get_clean_factor_and_forward_returns    # type: ignore
-from alphalens.tears import create_full_tear_sheet                  # type: ignore
 
 
 from .dataset_utility import (
@@ -259,7 +257,9 @@ class AlphaDataset:
         price_df: pd.DataFrame = merged_df.select(["datetime", "vt_symbol", "close"]).to_pandas()
         price_df = price_df.pivot(index="datetime", columns="vt_symbol", values="close")
 
-        # Merge data
+        from alphalens.utils import get_clean_factor_and_forward_returns
+        from alphalens.tears import create_full_tear_sheet
+
         clean_data: pd.DataFrame = get_clean_factor_and_forward_returns(feature_s, price_df, quantiles=10)
 
         # Perform analysis
@@ -285,7 +285,9 @@ class AlphaDataset:
         price_df: pd.DataFrame = df.select(["datetime", "vt_symbol", "close"]).to_pandas()
         price_df = price_df.pivot(index="datetime", columns="vt_symbol", values="close")
 
-        # Merge data
+        from alphalens.utils import get_clean_factor_and_forward_returns
+        from alphalens.tears import create_full_tear_sheet
+
         clean_data: pd.DataFrame = get_clean_factor_and_forward_returns(
             signal_s,
             price_df,

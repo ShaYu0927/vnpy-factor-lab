@@ -18,6 +18,7 @@ from .modeling_factor_selection import (
     FactorSelectionResult,
 )
 from .modeling_preprocessing import StandardFeaturePipeline
+from .modeling_time_series import ForecastArtifact, ForecastResult, TimeSeriesWorkflow
 from .modeling_schema import FactorObservation, ModelPrediction, RegressionMetrics
 from .modeling_service import (
     DefaultModelTrainingService,
@@ -48,6 +49,9 @@ __all__ = [
     "FactorSelectionMetric",
     "FactorSelectionResult",
     "ForwardReturnDatasetBuilder",
+    "ForecastArtifact",
+    "ForecastResult",
+    "TimeSeriesWorkflow",
     "FrameDataset",
     "AlphaModelWorkflow",
     "ModelArtifact",

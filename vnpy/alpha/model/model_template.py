@@ -4,6 +4,7 @@ from typing import Any
 import numpy as np
 
 from vnpy.alpha.dataset.dataset_template import AlphaDataset
+from vnpy.alpha.dataset.dataset_time_series import ForecastInput, SequenceBatch, WindowSpec
 from vnpy.alpha.dataset.dataset_utility import Segment
 
 from .model_reweighter import Reweighter
@@ -21,6 +22,28 @@ class BaseModel(Serializable, metaclass=ABCMeta):
     def __call__(self, *args: Any, **kwargs: Any) -> object:
         return self.predict(*args, **kwargs)
 
+    def training_info(self) -> dict[str, Any]:
+        return {"model_class": type(self).__name__}
+
+
+class TimeSeriesModel(BaseModel):
+    """Predict raw future bars. Each row is one independent history."""
+
+    def __init__(self, spec: WindowSpec) -> None:
+        self.spec = spec
+
+    @abstractmethod
+    def predict(self, inputs: ForecastInput) -> np.ndarray:
+        """Return [batch, horizon, fields] in the original units."""
+        raise NotImplementedError
+
+
+class TrainableTimeSeriesModel(TimeSeriesModel):
+    """An estimator that can fit windows, independent of pretrained predictors."""
+
+    @abstractmethod
+    def fit(self, train: SequenceBatch, valid: SequenceBatch) -> None:
+        raise NotImplementedError
 
 
 class AlphaModel(BaseModel):
@@ -45,11 +68,6 @@ class AlphaModel(BaseModel):
         Output detailed information about the model
         """
         return
-
-    def training_info(self) -> dict[str, Any]:
-        """Return serializable training information, including for custom models."""
-        return {"model_class": type(self).__name__}
-
 
 class FineTunableAlphaModel(AlphaModel):
     """Alpha model that can continue learning from a new dataset."""

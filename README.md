@@ -8,6 +8,58 @@
 
 本文记录项目现状和每日更新。设计方案与已实现功能分别标明，更新按日期倒序排列。
 
+## 单只股票的时序模型
+
+框架按单只股票的日线构建历史窗口，默认用前 60 根 K 线预测下一根的开盘价、最高价、最低价、收盘价、成交量和成交额。
+原有因子回归继续使用 `AlphaModel`。时序模型通过 [create_time_series_model](vnpy/alpha/model/model_factory.py) 创建，支持以下两种用法。
+
+| 模型 | 入口与用途 |
+| --- | --- |
+| [WindowRidge](vnpy/alpha/model/models/models_time_series.py) | 使用训练集拟合标准化参数和多输出岭回归，验证从窗口构建到保存、加载、推理的完整流程 |
+| [KronosAdapter](vnpy/alpha/model/models/models_time_series.py) | 接收已初始化的官方预测器，校验六列量价字段和预测日期，调用预训练模型做推理 |
+
+### 运行单股实验
+
+在项目根目录运行以下任一命令。第一条用 240 根合成日线验证流程，第二条使用
+`config/config_runtime.json` 的 Parquet 路径、市场和日期范围，指定一只股票。
+两个命令都独立于遗传搜索和因子回归，使用可在 CPU 训练的岭回归基线。
+
+```powershell
+.\.venv\Scripts\python.exe -m vnpy.alpha.modeling.modeling_series_experiment --demo
+.\.venv\Scripts\python.exe -m vnpy.alpha.modeling.modeling_series_experiment --symbol SHSE.600000 --lookback 60 --horizon 1
+```
+
+- [TimeSeriesDataset](vnpy/alpha/dataset/dataset_time_series.py) 按交易日排序，默认将开高低收、成交量、成交额组织为 `[批次, 60, 6]`，目标为 `[批次, 1, 6]`。以实际观测的日线为准，缺失日期不填补。遇到停牌，下一根观测可能跨过多个交易日。
+- [TimeSeriesWorkflow](vnpy/alpha/modeling/modeling_time_series.py) 默认按日期分成 70% 训练、15% 验证、15% 测试。每个窗口的全部目标必须在同一段内。测试时逐日向前移动观察窗口，使用截至当日已知的真实行情，模型参数保持固定。
+- [TimeSeriesModel](vnpy/alpha/model/model_template.py) 接收历史数值及日期、未来目标日期，输出原始单位的多步预测。`TrainableTimeSeriesModel.fit` 只接收训练和验证窗口。模型负责自己的预处理。旧的 `AlphaModel` 和 `create_model()` 继续提供因子回归。
+- 运行结果保存在独立的 `data/time_series/series_*/` 目录。`manifest.json` 包含各段窗口数及各字段的测试平均绝对误差，`predictions.csv` 包含预测起点 `as_of`、目标日期 `datetime` 和预测行情。`close_return`、`volume_change` 是相对预测起点的变化率，分母为零时留空。多步预测按起点和目标日期共同区分。
+
+在 Python 中，`ForecastArtifact.load(path).forecast(history, target_dates)` 可用可信的
+`model.pkl` 重新预测。输入为同一只股票的 Polars 行情表和未来交易日期列表，日期类型与时区应与历史数据一致。
+接入已有的官方 `KronosPredictor` 时，可使用以下方式。预测器由调用方初始化，框架不下载权重。
+
+```python
+from functools import partial
+from vnpy.alpha.model.model_factory import create_time_series_model
+from vnpy.alpha.modeling import TimeSeriesWorkflow
+
+factory = partial(create_time_series_model, "kronos", predictor=predictor)
+result = TimeSeriesWorkflow(factory).run(market)
+```
+
+Kronos 适配器调用官方 `predict_batch`，由预测器完成窗口标准化与解码。使用预训练模型做历史评估时，需另行核对权重的训练截止时间。当前未接入 Kronos 训练、微调或自动更新。
+
+### PyTorch 环境与模型测试
+
+本次验证使用 Windows x64、Python 3.14.6 和 PyTorch 2.15.0+cpu。岭回归演示不需要 PyTorch。
+在已安装项目依赖的虚拟环境中，可用以下命令安装 CPU 版 PyTorch 并运行模型测试。
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.15.0+cpu"
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe -m pytest -q tests/test_time_series.py tests/test_model_contracts.py tests/test_modeling_workflow.py tests/test_modeling_events.py tests/test_custom_ridge.py
+```
+
 ## 模型公共底座：复用已有有效因子
 
 工作流仅执行训练：`train_frames(factors, market)` 和 `run_frames(factors, market)` 返回包含模型产物、数据切分和可选因子筛选结果的 `FittedTrainingResult`，不自动评价、生成信号或回测。
@@ -353,7 +405,8 @@ LIMIT 1000;
 | 交叉变异和进化搜索 | 主入口默认执行固定结构热启动 GP；支持独立种子搜索、点变异、同路径交叉、精英保留和有限退出，并按训练评分冻结候选后回放留出段 |
 | 协同池组合加载 | 主入口 `factor_pool` 分支加载公式与权重，完整截面对齐后发布组合因子，已验证真实行情到策略模块的事件链 |
 | 固定因子库导出与加载 | 已完成设计，尚未实现 |
-| 模型训练 | 已有独立流程，尚未与自动搜索和回放完整衔接 |
+| 因子回归 | 支持历史批量因子训练和预测，默认 GP 搜索不会自动触发训练 |
+| [单股时序模型](#单只股票的时序模型) | 独立运行，已验证岭回归训练、保存与多步预测。Kronos 仅完成预测接口适配 |
 
 “已有代码”表示仓库中存在相应实现，不代表已完成本机端到端运行验证。
 
@@ -892,6 +945,21 @@ python vnpy/vnpy_main.py
 进化循环只使用训练集得分，留出段不反馈给交叉变异。Rank IC 等用于评价因子与未来收益的关系；相关性指标本身不等同于交易收益。独立测试集、候选间相关性去重、价格复权核实、固定因子库及交易闭环仍待实现。
 
 ## 每日更新
+
+### 2026-12-16
+
+**主要改动**
+
+- 新增 [单股时序数据集](vnpy/alpha/dataset/dataset_time_series.py)、[训练与预测工作流](vnpy/alpha/modeling/modeling_time_series.py) 和 [独立实验入口](vnpy/alpha/modeling/modeling_series_experiment.py)。支持滚动历史窗口、多步目标、分字段误差及模型保存与加载。
+- 在 [模型基类](vnpy/alpha/model/model_template.py) 下分别定义时序预测和可训练时序模型接口，保留原有因子回归。两条流程共用 [日期切分边界](vnpy/alpha/modeling/modeling_dataset.py)，Alphalens 改为生成报告时加载。
+- 增加岭回归基线和 Kronos 预测适配器。预测表保留观察截止日期、目标日期、量价预测以及相对观察截止日的收盘涨跌幅和成交量变化率。
+
+**验证与限制**
+
+- 240 根合成日线产生 108 个训练窗口、36 个验证窗口、36 个测试窗口。36 条测试预测均通过价格范围、非负量额和日期顺序检查。
+- CPU 版 PyTorch 完成合成数据上的 Transformer 前向传播、反向传播和参数更新验证。49 项模型测试全部通过，包含 [7 项新增时序测试](tests/test_time_series.py) 和 MLP 保存、加载、预测一致性测试。MLP 的学习率调度器有一条弃用警告。
+- 全量测试通过 221 项，失败 4 项。原版本 `145b629` 可复现相同失败，涉及评价配置、批量因子文件输出和两项命名检查。
+- Kronos 仅用模拟预测器验证了接口。尚未加载真实权重、实现模型微调或验证真实行情上的预测效果。
 
 
 ### 2026-12-12
