@@ -4,143 +4,74 @@
 
 基于 vn.py 改造的量化研究项目，围绕本地 Parquet 行情、因子表达式计算、因子自动搜索及事件驱动的行情回放展开。
 
-主入口启用 `genetic_search` 时仅执行训练段 GP 搜索，在应用运行结果的 `genetic_search` 中返回 `EvolutionResult`。下文的候选冻结、留出段回放和相关文件记录对应此前的流程。
+默认配置只执行训练段 GP 搜索，在 `genetic_search` 中返回 `EvolutionResult`。同时启用历史批量计算和模型训练时，主程序会继续使用筛选后的公式训练模型。下文旧版的候选冻结与留出段回放记录仅供参考。
 
 本文记录项目现状和每日更新。设计方案与已实现功能分别标明，更新按日期倒序排列。
 
-## 单只股票的时序模型
+## 从主程序运行搜索、训练和历史回测
 
-想了解预测原理，先读 [Kronos 论文学习笔记](docs/kronos_study.md)。笔记通过单股日线示例解释量价编码、因果注意力与下一根 K 线的生成，并给出源码阅读顺序和验证练习。
-
-框架按单只股票的日线构建历史窗口，默认用前 60 根 K 线预测下一根的开盘价、最高价、最低价、收盘价、成交量和成交额。
-原有因子回归继续使用 `AlphaModel`。时序模型通过 [create_time_series_model](vnpy/alpha/model/model_factory.py) 创建，支持以下两种用法。
-
-| 模型 | 入口与用途 |
-| --- | --- |
-| [WindowRidge](vnpy/alpha/model/models/models_time_series.py) | 使用训练集拟合标准化参数和多输出岭回归，验证从窗口构建到保存、加载、推理的完整流程 |
-| [KronosAdapter](vnpy/alpha/model/models/models_time_series.py) | 接收已初始化的官方预测器，校验六列量价字段和预测日期，调用预训练模型做推理 |
-
-### 运行单股实验
-
-在项目根目录运行以下任一命令。第一条用 240 根合成日线验证流程，第二条使用
-`config/config_runtime.json` 的 Parquet 路径、市场和日期范围，指定一只股票。
-两个命令都独立于遗传搜索和因子回归，使用可在 CPU 训练的岭回归基线。
+在含有 `pyproject.toml` 的目录下运行以下命令。示例使用 [config_runtime_pipeline.json](config/config_runtime_pipeline.json) 中的 12 只沪市股票、2024 至 2025 年本地日线和两轮训练，首次运行请核对 `parquet.root`。
 
 ```powershell
-.\.venv\Scripts\python.exe -m vnpy.alpha.modeling.modeling_series_experiment --demo
-.\.venv\Scripts\python.exe -m vnpy.alpha.modeling.modeling_series_experiment --symbol SHSE.600000 --lookback 60 --horizon 1
+..\.venv\Scripts\python.exe vnpy\vnpy_main.py --config config\config_runtime_pipeline.json
 ```
 
-- [TimeSeriesDataset](vnpy/alpha/dataset/dataset_time_series.py) 按交易日排序，默认将开高低收、成交量、成交额组织为 `[批次, 60, 6]`，目标为 `[批次, 1, 6]`。以实际观测的日线为准，缺失日期不填补。遇到停牌，下一根观测可能跨过多个交易日。
-- [TimeSeriesWorkflow](vnpy/alpha/modeling/modeling_time_series.py) 默认按日期分成 70% 训练、15% 验证、15% 测试。每个窗口的全部目标必须在同一段内。测试时逐日向前移动观察窗口，使用截至当日已知的真实行情，模型参数保持固定。
-- [TimeSeriesModel](vnpy/alpha/model/model_template.py) 接收历史数值及日期、未来目标日期，输出原始单位的多步预测。`TrainableTimeSeriesModel.fit` 只接收训练和验证窗口。模型负责自己的预处理。旧的 `AlphaModel` 和 `create_model()` 继续提供因子回归。
-- 运行结果保存在独立的 `data/time_series/series_*/` 目录。`manifest.json` 包含各段窗口数及各字段的测试平均绝对误差，`predictions.csv` 包含预测起点 `as_of`、目标日期 `datetime` 和预测行情。`close_return`、`volume_change` 是相对预测起点的变化率，分母为零时留空。多步预测按起点和目标日期共同区分。
+[ApplicationRuntime](vnpy/app/app_runtime.py) 在 `history_batch.enabled` 和 `modeling.enabled` 同时为 true 时启动批量训练。三种因子来源共用行情快照、因子引擎、模型事件和训练服务。
 
-在 Python 中，`ForecastArtifact.load(path).forecast(history, target_dates)` 可用可信的
-`model.pkl` 重新预测。输入为同一只股票的 Polars 行情表和未来交易日期列表，日期类型与时区应与历史数据一致。
-接入已有的官方 `KronosPredictor` 时，可使用以下方式。预测器由调用方初始化，框架不下载权重。
+| 训练来源 | genetic_search.enabled | modeling.factors.pool | 实际使用的公式 |
+| --- | --- | --- | --- |
+| 本次搜索 | true | null | 训练期协同池逐代筛选并去重，容量为 `genetic_search.select_top` |
+| 已筛选的因子池 | false | `../data/history_batch/实际批次目录/pool.snapshot.json` | 直接使用池内成员及其顺序和共同预热期 |
+| 固定公式 | false | null | 顶层 `alphas` 中启用的公式，示例见 [固定公式配置](config/config_runtime_evolved_transformer.json) |
+
+池文件路径相对配置目录解析。使用池时，每个成员单独作为一列输入，原有组合权重不参与模型训练。筛选边界取自池快照，不能通过手填日期提前。搜索训练比例不能大于模型训练比例。顶层 `factor_pool.enabled` 控制独立回放，训练时保持关闭。
+
+因子模块通过 `FACTOR_BATCH_READY` 传递内存中的因子表和行情表。模型模块完成训练和预测后，若 `modeling.backtest.enabled` 为 true，会通过 `MODEL_PREDICTIONS_READY` 将测试期数据发送给历史排名策略。示例每 5 个交易日选取预测值最高的 3 只股票，在下一交易日收盘模拟执行。回测不发送实盘委托。
+
+每批结果写入 `history_batch.output_root` 下的新目录。用 `manifest.json` 核对运行状态和回测指标，用 `split.json` 核对切分日期。因子矩阵在内存中传递，批次目录不保存 `factors.parquet`。训练会输出 `model.pkl` 和两种格式的预测表。使用因子池时附带 `pool.snapshot.json`，启用回测时另有 `ranking.parquet`、`portfolio_daily.csv` 和 `trades.csv`。完整预测表包含样本内预测，回测只用测试期信号。
+
+## 多因子 Transformer
+
+独立实验入口兼容已有因子池和预计算文件，复用主程序的模型事件和训练服务，仅保存实验训练结果。
+所有股票共享模型参数，每个样本包含同一只股票连续 20 个交易日的因子。
+模型输出一个收益率预测值，默认目标为 `close[T+6] / close[T+1] - 1`，可以按日对股票排序。
+
+```powershell
+python -m vnpy.alpha.modeling.modeling_experiment --model transformer --pool data/alpha_synergy/实际运行目录/pool.json
+```
+
+先检查配置中的股票范围、训练比例和因子池筛选截止日期。验证期必须从因子池
+`train_end_exclusive` 当天或之后开始。建议先用小股票池验证内存占用，窗口表列数随历史长度和因子数的乘积增长。
+如需自定义参数，设置 `modeling.model` 中的 `parameters`。
+
+```json
+{"name":"transformer","parameters":{"window_size":20,"width":32,"heads":4,"layers":1,"epochs":10,"batch_size":256}}
+```
+
+[窗口构建器](vnpy/alpha/modeling/modeling_sequence.py) 按股票和共享交易日历排列因子，跳过缺失交易日或因子不完整的窗口。
+[模型](vnpy/alpha/model/models/models_transformer.py) 将每个交易日作为一个 token，只在时间维度做注意力。
+训练集用于标准化和参数更新，验证集均方误差用于选择轮次，测试集留给后续评价。
+加载可信的模型文件后，可用原始因子表和覆盖完整窗口的行情重新预测。
 
 ```python
-from functools import partial
-from vnpy.alpha.model.model_factory import create_time_series_model
-from vnpy.alpha.modeling import TimeSeriesWorkflow
+from vnpy.alpha.modeling import ModelArtifact
 
-factory = partial(create_time_series_model, "kronos", predictor=predictor)
-result = TimeSeriesWorkflow(factory).run(market)
+artifact = ModelArtifact.load(model_path)
+predictions = artifact.predict_frame(factors, market=market)
 ```
 
-Kronos 适配器调用官方 `predict_batch`，由预测器完成窗口标准化与解码。使用预训练模型做历史评估时，需另行核对权重的训练截止时间。当前未接入 Kronos 训练、微调或自动更新。
+### 训练入口与数据要求
 
-### PyTorch 环境与模型测试
-
-本次验证使用 Windows x64、Python 3.14.6 和 PyTorch 2.15.0+cpu。岭回归演示不需要 PyTorch。
-在已安装项目依赖的虚拟环境中，可用以下命令安装 CPU 版 PyTorch 并运行模型测试。
-
-```powershell
-.\.venv\Scripts\python.exe -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.15.0+cpu"
-.\.venv\Scripts\python.exe -m pip check
-.\.venv\Scripts\python.exe -m pytest -q tests/test_time_series.py tests/test_model_contracts.py tests/test_modeling_workflow.py tests/test_modeling_events.py tests/test_custom_ridge.py
-```
-
-## 模型公共底座：复用已有有效因子
-
-工作流仅执行训练：`train_frames(factors, market)` 和 `run_frames(factors, market)` 返回包含模型产物、数据切分和可选因子筛选结果的 `FittedTrainingResult`，不自动评价、生成信号或回测。
-
-可用 `TrainingConfig` 设置训练参数。如果同时传入分组配置和对应的旧参数，分组配置优先。每次训练都创建独立的预处理器和模型：传入的 `model` 会通过深拷贝复制；不支持深拷贝的自定义模型应通过 `model_factory` 提供每次返回新模型实例的工厂函数。`model` 和 `model_factory` 不能同时传入。
-
-2026-10-27：在已有 `vnpy/alpha/modeling/` 上补齐公共流程，不重新搭建因子挖掘模块：
-
-```text
-已有有效因子 / 协同池成员公式
-  → 因子矩阵 X + 延后入场的未来收益 y（保留日期、代码及标签端点）
-  → 按共同交易日切分 train / valid / test，清除越界标签
-  → 只用 train 拟合预处理和模型；valid 可用于早停
-  → 保存模型及数据切分信息
-```
-
-模型实现继续使用 `vnpy/alpha/model/` 下的 `AlphaModel.fit(dataset)` 和
-`AlphaModel.predict(dataset, segment)`。`model_factory.create_model()` 支持
-`linear`、`lasso`、`ridge`、`random_forest`、`lightgbm`、`mlp`；后两者分别需要可用的
-LightGBM、PyTorch 环境。自定义 `AlphaModel` 可直接传入工作流，无需修改公共数据、评价和回测代码。
-线性回归和 Lasso 已改为仅拟合 train，不再合并 valid；拟合阶段不向任何模型提供 test 行。
-
-历史批量计算接模型训练时，通过 `config/config_runtime.json` 的 `modeling.model` 选择模型，
-例如 `{"name": "linear", "parameters": {"fit_intercept": true}}`，或改为
-`{"name": "lasso", "parameters": {"alpha": 0.0005}}`、
-`{"name": "ridge", "parameters": {"alpha": 1.0}}`。切换时须同时替换对应的参数；
-`history_batch.enabled` 和 `modeling.enabled` 需要开启，且该模式要求关闭
-`genetic_search`、`factor_pool` 和 `parquet_import`。模型训练完成后保存到本次批量输出目录。
-
-在本 README 所在目录先运行合成数据示例：
-
-```powershell
-..\.venv\Scripts\python.exe -m vnpy.alpha.modeling.modeling_experiment --demo
-```
-
-复用已经生成的协同池时，显式指定实际 `pool.json` 路径：
-
-```powershell
-..\.venv\Scripts\python.exe -m vnpy.alpha.modeling.modeling_experiment --pool data/alpha_synergy/实际运行目录/pool.json
-```
-
-所有入口默认读取 [config/config_runtime.json](config/config_runtime.json)。建模参数位于 `modeling`，行情和股票范围共用顶层 `parquet`；建模只加载行情，不启动 GA、事件回放或实盘。`--model linear` 等参数可以切换模型（同时清空原模型的专属参数）；需要模型参数时编辑 `modeling.model.parameters`。MLP 自动从因子数量确定 `input_size`，手动指定时必须与输入数量一致。
-
-池输入复用成员公式和共同预热长度，预测模型在 train 上学习自己的系数，不使用原池组合权重。
-池的 `sample.train_end_exclusive` 必须不晚于模型 valid 起点，否则拒绝运行，避免先用验证或测试
-行情选因子再回测。默认训练比例 0.7 与现有因子池默认设置一致，但仍会检查实际边界。
-若已经有因子矩阵和行情表，可在配置中改用 `modeling.factors.file`、`modeling.market.file` 两个 Parquet 路径；
-相对路径以配置文件目录为基准，文件必须含 `datetime`、`vt_symbol`，行情另需 `close`。
-`modeling.feature_names` 可显式指定有效因子列；`modeling.factors.train_end_exclusive` 可提供因子筛选训练边界。
-未提供来源边界的因子文件会在 manifest 中标为未验证，调用者仍须保证因子因果性和训练期筛选。
-
-Python 直接接入已有因子结果：
-
-```python
-from vnpy.alpha.model.model_factory import create_model
-from vnpy.alpha.modeling import AlphaModelWorkflow
-
-# factors: datetime、vt_symbol、有效因子列；market: 同键行情表，至少含 close。
-result = AlphaModelWorkflow(
-    feature_names=["momentum_5", "volatility_5"],
-    horizon=5,
-    model=create_model("ridge", alpha=1.0),
-    standardize=True,
-).run_frames(factors, market)
-
-# 模型保存后，统一使用 artifact.predict_frame()，无需访问内部 sklearn/Torch 对象。
-result.artifact.save("data/model.pkl")
-```
-
-每次 CLI 运行创建独立的 `data/model_experiments/model_.../`，保存 `manifest.json`、
-`split.json` 和 `model.pkl`；使用因子池时还保存池快照。失败运行记录原因。
-`--demo` 使用合成数据，只验证训练流程。
-
-相关验证见 `tests/test_modeling_workflow.py`，维护套件运行命令为
-`..\.venv\Scripts\python.exe -m pytest tests -q`。
+- 独立实验和历史批量训练都使用 [配置文件](config/config_runtime.json) 的 `modeling.model`。项目只提供多因子 Transformer。批量配置见 [config_runtime_evolved_transformer.json](config/config_runtime_evolved_transformer.json)。
+- `modeling.factors.pool` 指向已筛选的因子池。训练复用成员公式和共同预热长度，池中原有组合权重不参与网络训练。也可指定 `modeling.factors.file` 和 `modeling.market.file` 两张 Parquet 表，相对路径按配置目录解析。
+- 两张表均须包含 `datetime` 和 `vt_symbol`，行情表还须有 `close`。`modeling.feature_names` 指定每日因子及顺序。使用因子文件时可提供 `modeling.factors.train_end_exclusive`，避免因子筛选用到验证期的数据。
+- `AlphaModelWorkflow.run_frames(factors, market)` 接收逐日因子，在共享交易日历上构建历史窗口。训练和验证均剔除标签跨越下一段起点的样本。推理也需要完整的历史窗口，不能只传最后一天。
+- 独立实验在 `data/model_experiments/model_.../` 保存 `manifest.json`、`split.json` 和 `model.pkl`。使用因子池时还保存池快照。批量入口会额外导出预测表。
+- 旧模型的序列化文件依赖原实现。如需读取，请使用保留对应实现的历史版本。
 
 ## 快速启动：main 自动执行热启动 GP
 
-**在 IDE 中直接运行 [vnpy/vnpy_main.py](vnpy/vnpy_main.py)，即可启动热启动遗传搜索、冻结候选、回放留出段并生成评价报告。** 无需先手动运行遗传算法模块。
+在 IDE 中直接运行 [vnpy/vnpy_main.py](vnpy/vnpy_main.py) 会按默认配置执行热启动遗传搜索。要继续训练与回测，请使用上面的完整流程配置。
 
 命令行启动方式相同。在包含本 README、`pyproject.toml` 和 `vnpy/` 的项目目录执行：
 
@@ -157,7 +88,9 @@ cd E:\GitHupCode\vnpy-master\vnpy-master
 
 使用已安装项目依赖及 alpha 可选依赖的 Python 环境。默认配置为 [config/config_runtime.json](config/config_runtime.json)，由 [config_runtime_config.py](vnpy/config/config_runtime_config.py) 中的 `DEFAULT_RUNTIME_CONFIG` 定位；在 IDE 中无需设置命令行参数。切换配置时使用 `--config`。
 
-### 启动前配置行情与种子
+### 历史版本的行情、种子和回放配置
+
+本节记录旧版流程。当前运行参数以实际配置文件和上面的入口说明为准。
 
 编辑默认配置中的以下字段：
 
@@ -301,6 +234,34 @@ python -m vnpy.alpha.selection.selection_ranking --pool data/alpha_synergy/syner
 
 2026-10-19 使用现有的 5 因子研究池，在本地沪深行情最新日期 **2026-09-15** 完成运行：5,196 只股票获得排名，42 只被排除；另在默认一季度范围的 2026-03-31 验证了 5,174 只股票排名。该池是在 100 只股票上训练的研究组合，扩展到全市场后的效果尚未验证；分数只代表该组合的相对偏好，不是预期收益率。当前不识别 ST 状态，也不保证次日可成交。相关验证见 `tests/test_selection_ranking.py`。
 
+## 沪深 A 股日线评分系统设计
+
+T 日收盘后对当日可评分的沪深 A 股打 0–100 分，供选股研究和历史回测使用。首版用固定权重和可复算的日线指标，以未来 5 个交易日的排序表现验证。以下窗口和权重是第一轮研究的起点，尚未经过样本外验证。
+
+| 维度 | 指标 | 方向 | 满分 |
+| --- | --- | --- | ---: |
+| 趋势 | 20 个交易日复权收益 | 越高越好 | 25 |
+| 趋势 | 60 个交易日复权收益 | 越高越好 | 25 |
+| 风险 | 最近 20 个日收益率的样本标准差 | 越低越好 | 15 |
+| 风险 | 截至 T 日最近 20 个收盘价的最大回撤，以正值表示跌幅 | 越低越好 | 15 |
+| 流动性 | 截至 T 日最近 20 个交易日的实际成交额中位数 | 越高越好 | 20 |
+
+把每个指标按同一信号日、同一合格股票池做百分位排名。先统一方向，把波动率和回撤取负，再按数值从低到高排序，同值取平均名次。从 1 开始计名次，百分位得分为 `100 × (名次 − 1) / (合格股票数 − 1)`。某项全体同值时该项得 50 分。少于两只有效股票时，记录原因并停止发布当日评分。
+
+指标贡献等于百分位得分乘以该指标满分再除以 100。五项贡献相加得到总分，按未四舍五入的总分降序排列，同分按股票代码升序。例如五项百分位得分依次为 90、80、75、65、60，趋势贡献 42.5 分、风险贡献 21 分、流动性贡献 12 分，总分 75.5。百分位随当日股票池变化，跨日看趋势时应同时查看原始指标和当日覆盖率。
+
+### 数据与入池
+
+- 沿用现有选股入口的沪深市场范围，历史评分使用当时已知的股票范围。所用交易日对齐共享交易日历，窗口包含 T 日，N 日收益以 `C[T] / C[T-N] - 1` 计算。参见 [现有沪深选股入口](vnpy/alpha/selection/selection_ranking.py)。
+- 入池要求 T 日有有效日线及正成交量、价格窗口有 61 个连续交易日的有效收盘价、最近 20 日成交额有效且非负。窗口数据缺失或异常的股票进入排除清单，记录具体原因。使用信号日可得、口径一致的复权收盘价计算价格指标，实际成交额沿用统一币种和单位。真实行情评分前需核对数据源的复权和成交额口径。
+- 排除当日已知处于停牌、ST 或退市整理状态的股票。缺少状态记录的股票按行情规则判定入池，结果逐股标明状态未知，运行清单汇总状态覆盖率。T+1 的可成交状态在模拟成交时检查。
+
+### 项目接入与验收
+
+- 接在 `vnpy/alpha/selection/`，复用日线读取、信号日校验和排名导出结构。导出完整榜单、Top N、排除清单及运行清单。榜单包含信号日、代码、总分、名次、三项维度得分以及五项指标的原值、百分位和贡献。运行清单记录股票池、有效样本数与覆盖率、窗口、权重、数据口径及评分规则版本。
+- 用现有冻结因子池排名和单独的 20 日动量排名做基准。在相同的股票、信号日、持有期及成交假设下比较。统计日度 Rank IC、五分组收益，并结合项目默认的 T+1 收盘入场和 5 个交易日持有期，检查 Top N 扣费后收益、最大回撤与换手率。成交模拟使用执行日的可买卖标记，并计入费用和滑点。
+- 按时间切分开发、验证和最终测试区间。用验证区间选窗口、权重和 Top N 后冻结配置，再评估最终测试区间。任何跨越区间边界的持有期标签从前一段移除。对照检查高低分组收益、跨期排名稳定性及剔除比例，并验证未来行情变更对 T 日评分无影响。
+
 ## 协同因子池：第一阶段
 
 已提供独立研究入口，将现有 GA 每代生成的候选送入协同因子池。沿用配置中的行情范围、交易日切分、`genetic_search.evolution` 和 `expression_iteration.search_space`；不启动行情回放或策略。
@@ -407,9 +368,8 @@ LIMIT 1000;
 | 交叉变异和进化搜索 | 主入口默认执行固定结构热启动 GP；支持独立种子搜索、点变异、同路径交叉、精英保留和有限退出，并按训练评分冻结候选后回放留出段 |
 | 协同池组合加载 | 主入口 `factor_pool` 分支加载公式与权重，完整截面对齐后发布组合因子，已验证真实行情到策略模块的事件链 |
 | 固定因子库导出与加载 | 已完成设计，尚未实现 |
-| 因子回归 | 支持历史批量因子训练和预测，默认 GP 搜索不会自动触发训练 |
-| [单股时序模型](#单只股票的时序模型) | 独立运行，已验证岭回归训练、保存与多步预测。Kronos 仅完成预测接口适配 |
-| [Kronos 论文学习笔记](docs/kronos_study.md) | 对照论文、官方源码和本项目，说明单股日线的预测与评价方法 |
+| [多因子 Transformer](#多因子-transformer) | 支持独立训练和批量训练。默认 GP 搜索不触发训练 |
+| [Kronos 论文学习笔记](docs/kronos_study.md) | 历史研究资料，相关适配器已移除 |
 
 “已有代码”表示仓库中存在相应实现，不代表已完成本机端到端运行验证。
 
@@ -949,19 +909,23 @@ python vnpy/vnpy_main.py
 
 ## 每日更新
 
+### 2026-12-17
+
+训练入口统一为多因子 Transformer。原单股时序和其他模型的运行入口已移除，以下记录描述当时的版本。
+
 ### 2026-12-16
 
 **主要改动**
 
 - 整理 [Kronos 论文学习笔记](docs/kronos_study.md)，区分论文的多步实验与本项目的单步预测，补充复习题及验证方法。
-- 新增 [单股时序数据集](vnpy/alpha/dataset/dataset_time_series.py)、[训练与预测工作流](vnpy/alpha/modeling/modeling_time_series.py) 和 [独立实验入口](vnpy/alpha/modeling/modeling_series_experiment.py)。支持滚动历史窗口、多步目标、分字段误差及模型保存与加载。
+- 新增 单股时序数据集、训练与预测工作流 和 独立实验入口。支持滚动历史窗口、多步目标、分字段误差及模型保存与加载。
 - 在 [模型基类](vnpy/alpha/model/model_template.py) 下分别定义时序预测和可训练时序模型接口，保留原有因子回归。两条流程共用 [日期切分边界](vnpy/alpha/modeling/modeling_dataset.py)，Alphalens 改为生成报告时加载。
 - 增加岭回归基线和 Kronos 预测适配器。预测表保留观察截止日期、目标日期、量价预测以及相对观察截止日的收盘涨跌幅和成交量变化率。
 
 **验证与限制**
 
 - 240 根合成日线产生 108 个训练窗口、36 个验证窗口、36 个测试窗口。36 条测试预测均通过价格范围、非负量额和日期顺序检查。
-- CPU 版 PyTorch 完成合成数据上的 Transformer 前向传播、反向传播和参数更新验证。49 项模型测试全部通过，包含 [7 项新增时序测试](tests/test_time_series.py) 和 MLP 保存、加载、预测一致性测试。MLP 的学习率调度器有一条弃用警告。
+- CPU 版 PyTorch 完成合成数据上的 Transformer 前向传播、反向传播和参数更新验证。49 项模型测试全部通过，包含 7 项新增时序测试 和 MLP 保存、加载、预测一致性测试。MLP 的学习率调度器有一条弃用警告。
 - 全量测试通过 221 项，失败 4 项。原版本 `145b629` 可复现相同失败，涉及评价配置、批量因子文件输出和两项命名检查。
 - Kronos 仅用模拟预测器验证了接口。尚未加载真实权重、实现模型微调或验证真实行情上的预测效果。
 

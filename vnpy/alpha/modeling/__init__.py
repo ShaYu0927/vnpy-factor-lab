@@ -1,7 +1,6 @@
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
-from .modeling_alphalens_evaluator import AlphalensEvaluator, AlphalensReport
 from .modeling_alpha_analysis import (
     AlphaAnalysisReport,
     AlphaAnalyzer,
@@ -18,7 +17,7 @@ from .modeling_factor_selection import (
     FactorSelectionResult,
 )
 from .modeling_preprocessing import StandardFeaturePipeline
-from .modeling_time_series import ForecastArtifact, ForecastResult, TimeSeriesWorkflow
+from .modeling_sequence import factor_windows
 from .modeling_schema import FactorObservation, ModelPrediction, RegressionMetrics
 from .modeling_service import (
     DefaultModelTrainingService,
@@ -32,6 +31,7 @@ from .modeling_workflow import (
 )
 
 if TYPE_CHECKING:
+    from .modeling_alphalens_evaluator import AlphalensEvaluator, AlphalensReport
     from .modeling_evaluation import PredictionEvaluation, RegressionEvaluator, evaluate_predictions
 
 __all__ = [
@@ -49,10 +49,8 @@ __all__ = [
     "FactorSelectionMetric",
     "FactorSelectionResult",
     "ForwardReturnDatasetBuilder",
-    "ForecastArtifact",
-    "ForecastResult",
-    "TimeSeriesWorkflow",
     "FrameDataset",
+    "factor_windows",
     "AlphaModelWorkflow",
     "ModelArtifact",
     "ModelPrediction",
@@ -75,10 +73,14 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
-    """Load optional regression metrics when a caller uses their public API."""
-    if name not in {"PredictionEvaluation", "RegressionEvaluator", "evaluate_predictions"}:
+    """Load reporting dependencies only when a caller requests them."""
+    if name in {"AlphalensEvaluator", "AlphalensReport"}:
+        module = ".modeling_alphalens_evaluator"
+    elif name in {"PredictionEvaluation", "RegressionEvaluator", "evaluate_predictions"}:
+        module = ".modeling_evaluation"
+    else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    value = getattr(import_module(".modeling_evaluation", __name__), name)
+    value = getattr(import_module(module, __name__), name)
     globals()[name] = value
     return value
 

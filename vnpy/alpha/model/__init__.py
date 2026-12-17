@@ -1,8 +1,6 @@
 from .model_reweighter import ColumnReweighter, Reweighter
 from .model_serializable import Serializable
-from .model_template import (
-    AlphaModel, BaseModel, FineTunableAlphaModel, TimeSeriesModel, TrainableTimeSeriesModel,
-)
+from .model_template import AlphaModel, BaseModel, FineTunableAlphaModel
 
 
 __all__ = [
@@ -12,6 +10,4 @@ __all__ = [
     "FineTunableAlphaModel",
     "Reweighter",
     "Serializable",
-    "TimeSeriesModel",
-    "TrainableTimeSeriesModel",
 ]

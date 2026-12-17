@@ -75,7 +75,7 @@ def search(
     genetic_search = settings.genetic_search
     database_path = genetic_search.database_path if genetic_search is not None else None
     snapshot_id = None
-    if module_engine is not None and database_path is not None:
+    if module_engine is not None:
         snapshot = load_market_snapshot(module_engine, setting).snapshot
         market, snapshot_id = snapshot.frame, snapshot.snapshot_id
     else:

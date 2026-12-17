@@ -4,8 +4,6 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 import json
 from pathlib import Path
-import subprocess
-import sys
 
 import numpy as np
 import polars as pl
@@ -21,21 +19,21 @@ from vnpy.alpha.modeling.modeling_backtesting import (
 )
 from vnpy.alpha.modeling.modeling_dataset import (
     ForwardReturnDatasetBuilder,
-    FrameDataset,
 )
 from vnpy.alpha.modeling.modeling_evaluation import evaluate_predictions
-from vnpy.alpha.modeling.modeling_experiment import demo_frames, run_experiment
+from modeling_data import model_frames
+from vnpy.alpha.modeling.modeling_experiment import run_experiment
 from vnpy.alpha.modeling.modeling_workflow import AlphaModelWorkflow, TrainingConfig
 
 
 def workflow(model=None, **kwargs):
     return AlphaModelWorkflow(
-        ["factor_1", "factor_2"], horizon=2, model=model, standardize=True, **kwargs
+        ["factor_1", "factor_2"], horizon=2, model=model or create_model(epochs=1, window_size=3), standardize=True, **kwargs
     )
 
 
 def test_shared_calendar_does_not_jump_missing_stock_endpoints():
-    factors, market = demo_frames()
+    factors, market = model_frames()
     days = market["datetime"].unique().sort().to_list()
     missing = days[3]
     market = market.filter(
@@ -60,7 +58,7 @@ def test_shared_calendar_does_not_jump_missing_stock_endpoints():
 
 
 def test_label_boundaries_and_preprocessor_fit_only_training():
-    factors, market = demo_frames()
+    factors, market = model_frames()
     common = workflow()
     labeled = common.builder.build_frames(factors, market)
     split = common.splitter.split(
@@ -77,8 +75,8 @@ def test_label_boundaries_and_preprocessor_fit_only_training():
     )
     assert raw_valid["_label_end_datetime"].max() < test_start
     result = common.run_frames(factors, market)
-    assert result.artifact.preprocessor.means["factor_1"] == pytest.approx(
-        split.train["factor_1"].mean()
+    assert result.artifact.preprocessor.means["lag0_factor_1"] == pytest.approx(
+        split.train.filter(pl.col("datetime") >= result.split.train["datetime"].min())["factor_1"].mean()
     )
     changed = factors.with_columns(
         pl.when(pl.col("datetime") >= valid_start)
@@ -88,77 +86,9 @@ def test_label_boundaries_and_preprocessor_fit_only_training():
     )
     rerun = workflow().run_frames(changed, market)
     assert result.artifact.preprocessor.means == rerun.artifact.preprocessor.means
-    np.testing.assert_allclose(
-        result.artifact.model.model.coef_, rerun.artifact.model.model.coef_
-    )
+    for key, weights in result.artifact.model.network.state_dict().items():
+        np.testing.assert_allclose(weights.numpy(), rerun.artifact.model.network.state_dict()[key].numpy())
     assert not hasattr(result, "prediction_frames")
-
-
-@pytest.mark.parametrize(
-    "name", ["linear", "lasso", "ridge", "random_forest", "lightgbm", "mlp"]
-)
-def test_algorithms_share_workflow_and_saved_inference(tmp_path, name):
-    if name == "mlp":
-        # Native DLL import failures can crash pytest; probe optional Torch in isolation.
-        probe = subprocess.run(
-            [sys.executable, "-c", "import torch"], capture_output=True, timeout=30
-        )
-        if probe.returncode:
-            pytest.skip(
-                "installed PyTorch cannot import in this environment (native DLL loading)"
-            )
-    options = {
-        "random_forest": {"n_estimators": 3, "max_depth": 3},
-        "lightgbm": {
-            "num_boost_round": 3,
-            "early_stopping_rounds": 2,
-            "log_evaluation_period": 0,
-        },
-        "mlp": {
-            "input_size": 2,
-            "hidden_sizes": (4,),
-            "n_epochs": 2,
-            "eval_steps": 1,
-            "seed": 42,
-        },
-    }
-    factors, market = demo_frames()
-    model = create_model(name, **options.get(name, {}))
-    result = workflow(model).run_frames(factors, market)
-    assert result.split.train.columns == [
-        "datetime",
-        "vt_symbol",
-        "factor_1",
-        "factor_2",
-        "label",
-    ]
-    assert result.artifact.feature_names == ("factor_1", "factor_2")
-    path = tmp_path / f"{name}.pkl"
-    result.artifact.save(path)
-    restored = ModelArtifact.load(path)
-    latest = factors.filter(pl.col("datetime") == factors["datetime"].max())
-    assert restored.predict_frame(latest).equals(result.artifact.predict_frame(latest))
-
-
-@pytest.mark.parametrize("name", ["linear", "lasso"])
-def test_linear_models_do_not_fit_validation_labels(name):
-    train = pl.DataFrame(
-        {
-            "datetime": [datetime(2025, 1, 1), datetime(2025, 1, 2)],
-            "vt_symbol": ["A", "A"],
-            "factor": [1.0, 2.0],
-            "label": [1.0, 2.0],
-        }
-    )
-    valid = train.with_columns(
-        pl.col("datetime") + timedelta(days=4), pl.lit(1e6).alias("label")
-    )
-    models = [create_model(name) for _ in range(2)]
-    models[0].fit(FrameDataset(train, valid, train))
-    models[1].fit(
-        FrameDataset(train, valid.with_columns(pl.lit(-1e6).alias("label")), train)
-    )
-    np.testing.assert_allclose(models[0].model.coef_, models[1].model.coef_)
 
 
 class CustomModel(AlphaModel):
@@ -173,27 +103,27 @@ class CustomModel(AlphaModel):
 
 
 def test_custom_model_uses_public_predict_for_latest_and_history():
-    factors, market = demo_frames()
+    factors, market = model_frames()
     result = workflow(CustomModel()).run_frames(factors, market)
     latest = factors.filter(pl.col("datetime") == factors["datetime"].max())
     assert result.artifact.predict_frame(latest).height == 12
 
 
 def test_repeated_training_keeps_previous_artifact_independent():
-    factors, market = demo_frames()
+    factors, market = model_frames()
     common = workflow()
     first = common.train_frames(factors, market)
-    before = first.artifact.predict_frame(factors)
+    before = first.artifact.predict_frame(factors, market=market)
     changed = factors.with_columns((pl.col("factor_1") * 3 + 7).alias("factor_1"))
     second = common.train_frames(changed, market)
     assert first.artifact.model is not second.artifact.model
     assert first.artifact.preprocessor is not second.artifact.preprocessor
-    assert first.artifact.predict_frame(factors).equals(before)
+    assert first.artifact.predict_frame(factors, market=market).equals(before)
     assert first.artifact.preprocessor.means != second.artifact.preprocessor.means
 
 
 def test_training_only_and_grouped_configuration():
-    factors, market = demo_frames()
+    factors, market = model_frames()
     common = AlphaModelWorkflow(
         ["factor_1", "factor_2"],
         training_config=TrainingConfig(horizon=2, standardize=True),
@@ -206,7 +136,7 @@ def test_training_only_and_grouped_configuration():
 
 
 def test_pool_provenance_cannot_include_validation_or_test():
-    factors, market = demo_frames()
+    factors, market = model_frames()
     with pytest.raises(ValueError, match="factor selection used data"):
         workflow().run_frames(factors, market, factor_train_end="2026-01-01")
     # Do not round an intraday training boundary down to its date.
@@ -296,10 +226,17 @@ def test_rank_ic_and_groups_do_not_manufacture_signal_from_ties():
 
 
 def test_experiment_writes_reviewable_results_and_failure_manifest(tmp_path):
-    config = Path(__file__).resolve().parents[1] / "config/config_runtime.json"
-    output = run_experiment(config, demo=True, output_root=tmp_path / "ok")
+    factors, market = model_frames()
+    factors.write_parquet(tmp_path / "factors.parquet")
+    market.write_parquet(tmp_path / "market.parquet")
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({
+        "model": {"parameters": {"epochs": 1}},
+        "market": {"file": "market.parquet"}, "factors": {"file": "factors.parquet"},
+    }), encoding="utf-8")
+    output = run_experiment(config, output_root=tmp_path / "ok")
     manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["status"] == "complete" and manifest["synthetic_demo"]
+    assert manifest["status"] == "complete"
     for name in (
         "model.pkl",
         "split.json",
@@ -309,14 +246,14 @@ def test_experiment_writes_reviewable_results_and_failure_manifest(tmp_path):
     assert not (output / "portfolio_daily.csv").exists()
     with pytest.raises(ValueError, match="unknown model"):
         run_experiment(
-            config, demo=True, model_name="bad", output_root=tmp_path / "failed"
+            config, model_name="bad", output_root=tmp_path / "failed"
         )
     failed = next((tmp_path / "failed").glob("*/manifest.json"))
     assert json.loads(failed.read_text(encoding="utf-8"))["status"] == "failed"
 
 
 def test_experiment_reuses_existing_pool_formulas_without_modifying_pool(tmp_path, monkeypatch):
-    factors, market = demo_frames()
+    factors, market = model_frames()
     market_path = tmp_path / "market.parquet"
     market.write_parquet(market_path)
     payload = {
@@ -344,6 +281,7 @@ def test_experiment_reuses_existing_pool_formulas_without_modifying_pool(tmp_pat
     config.write_text(
         json.dumps(
             {
+                "model": {"parameters": {"epochs": 1}},
                 "market": {"file": "market.parquet"},
                 "factors": {"pool": "pool.json"},
                 "label": {"horizon": 2},
@@ -358,6 +296,9 @@ def test_experiment_reuses_existing_pool_formulas_without_modifying_pool(tmp_pat
     assert manifest["status"] == "complete"
     assert manifest["feature_names"] == ["effective_price", "effective_change"]
     assert manifest["factor_selection_boundary_verified"]
+    artifact = ModelArtifact.load(output / "model.pkl")
+    assert artifact.metadata["factor_train_end_exclusive"] == payload["sample"]["train_end_exclusive"]
+    assert artifact.metadata["source"]["status"] == "complete"
     assert (
         (output / "pool.snapshot.json").read_bytes() == before == pool_path.read_bytes()
     )
@@ -368,11 +309,12 @@ def test_experiment_reuses_existing_pool_formulas_without_modifying_pool(tmp_pat
     unified["parquet"].update(
         root="shared-market", symbols="SHSE.600000", skip_zero_volume=True
     )
+    unified["modeling"]["model"]["parameters"]["epochs"] = 1
     unified["modeling"]["factors"]["pool"] = str(pool_path)
     unified_config = tmp_path / "config_runtime.json"
     unified_config.write_text(json.dumps(unified), encoding="utf-8")
     captured = {}
-    feed = "vnpy.alpha.modeling.modeling_experiment.ParquetDataFeed"
+    feed = "vnpy.datafeed.datafeed_data_market_store.ParquetDataFeed"
     monkeypatch.setattr(f"{feed}.__init__", lambda self, root: captured.update(root=root))
     monkeypatch.setattr(
         f"{feed}.load_frame", lambda self, **kwargs: captured.update(kwargs) or market
@@ -380,13 +322,13 @@ def test_experiment_reuses_existing_pool_formulas_without_modifying_pool(tmp_pat
     output = run_experiment(unified_config, output_root=tmp_path / "unified")
     manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["status"] == "complete"
-    assert captured["root"] == "shared-market"
-    assert captured["symbols"] == "SHSE.600000"
+    assert captured["root"] == str(Path("shared-market").resolve())
+    assert captured["symbols"] == ("SHSE.600000",)
     assert captured["skip_zero_volume"] is True
 
 
 def test_insufficient_history_fails_instead_of_silently_overlapping_splits():
-    factors, market = demo_frames()
+    factors, market = model_frames()
     end = market["datetime"].min() + timedelta(days=7)
     with pytest.raises(ValueError, match="empty after"):
         workflow().run_frames(

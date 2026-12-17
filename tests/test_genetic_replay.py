@@ -155,6 +155,99 @@ def test_disabled_genetic_search_preserves_regular_replay(tmp_path, application)
     assert not (tmp_path / "evolution").exists()
 
 
+def test_search_to_model_and_reusable_pool(tmp_path, application, monkeypatch):
+    """Run real GP, the factor worker, model and historical strategy on one market snapshot."""
+    from vnpy.event.event_event import EventType
+
+    path, _ = write_runtime(tmp_path)
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw["factor_evaluation"]["enabled"] = False
+    raw["history_batch"] = {"enabled": True, "output_root": "batches"}
+    raw["modeling"] = {
+        "enabled": True, "label": {"horizon": 1},
+        "model": {"parameters": {"window_size": 3, "width": 8, "heads": 2, "epochs": 1}},
+        "split": {"train_ratio": 0.7, "valid_ratio": 0.15},
+        "backtest": {"enabled": True, "top_k": 2, "rebalance_every": 2},
+    }
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    received = []
+    factor_batches = []
+    post = application.module_engine.post_event
+
+    def capture(target, event):
+        if event.event_type == EventType.FACTOR_BATCH_READY:
+            factor_batches.append(event.get("factors"))
+        if event.event_type == EventType.MODEL_PREDICTIONS_READY:
+            received.append((target, event.get("predictions")))
+        return post(target, event)
+
+    monkeypatch.setattr(application.module_engine, "post_event", capture)
+    batch = application.run(load_runtime_config(path))
+    assert batch["genetic_search"].holdout == ()
+    assert batch["market_reused"]
+    assert application.module_engine.get_context("market").get_state("load_count") == 1
+    output = Path(batch["output"])
+    pool = Path(batch["factor_pool"]["snapshot"])
+    payload = json.loads(pool.read_bytes())
+    names = [alpha["name"] for alpha in payload["alphas"]]
+    assert 0 < len(names) <= 2
+    assert list(batch["model"]["feature_names"]) == names
+    assert batch["model"]["factor_train_end_exclusive"] == payload["sample"]["train_end_exclusive"]
+    assert "factor_file" not in batch and not (output / "factors.parquet").exists()
+    assert factor_batches[0].height == (40 - 10 + 1) * 6
+    assert len(received) == 1 and received[0][0] == "ranking_backtest"
+    assert received[0][1]["segment"].unique().to_list() == ["test"]
+    assert batch["backtest"]["metrics"]["trade_count"] > 0
+    ranks = pl.read_parquet(batch["backtest"]["ranking"])
+    assert ranks["rank"].min() == 1 and ranks["rank"].max() == 6
+    assert (output / "portfolio_daily.csv").exists() and (output / "trades.csv").exists()
+    assert (output / "split.json").exists()
+
+    raw["genetic_search"]["enabled"] = False
+    raw["modeling"]["backtest"]["enabled"] = False
+    raw["modeling"]["factors"] = {"pool": str(pool.relative_to(tmp_path))}
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    replay = application.run(load_runtime_config(path))
+    assert "backtest" not in replay and len(received) == 1
+    assert replay["factor_pool"]["sha256"] == batch["factor_pool"]["sha256"]
+    assert Path(replay["factor_pool"]["snapshot"]).read_bytes() == pool.read_bytes()
+    assert factor_batches[1].equals(factor_batches[0])
+    assert pl.read_parquet(replay["model"]["predictions"]).equals(pl.read_parquet(batch["model"]["predictions"]))
+
+    # The standalone API uses the same model worker and reproduces the batch predictions.
+    from vnpy.alpha.modeling.modeling_experiment import run_experiment
+    from vnpy.alpha.modeling.modeling_artifact import ModelArtifact
+    from vnpy.datafeed.datafeed_data_market_module import get_market_store
+
+    experiment = run_experiment(path, output_root=tmp_path / "experiments")
+    artifact = ModelArtifact.load(experiment / "model.pkl")
+    market = get_market_store(application.module_engine).snapshot().frame
+    expected = pl.read_parquet(batch["model"]["predictions"]).drop("segment")
+    assert artifact.predict_frame(factor_batches[0], market=market).equals(expected)
+
+    payload["sample"]["train_end_exclusive"] = "2099-01-01T00:00:00"
+    (tmp_path / "late.json").write_text(json.dumps(payload), encoding="utf-8")
+    raw["modeling"]["factors"] = {"pool": "late.json", "train_end_exclusive": "2000-01-01"}
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="model training failed") as error:
+        application.run(load_runtime_config(path))
+    assert "factor selection used data beyond" in str(error.value.__cause__)
+
+
+def test_training_rejects_conflicting_sources_and_future_search(tmp_path):
+    path, _ = write_runtime(tmp_path)
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw["history_batch"] = {"enabled": True}
+    raw["modeling"] = {"enabled": True, "factors": {"pool": "existing.json"}}
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="choose genetic_search"):
+        load_runtime_config(path)
+    raw["modeling"] = {"enabled": True, "split": {"train_ratio": 0.6}}
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="overlap"):
+        load_runtime_config(path)
+
+
 def test_gp_archive_persists_values_and_reuses_market_cache(tmp_path, application):
     import duckdb
 

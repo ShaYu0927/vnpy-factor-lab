@@ -47,6 +47,7 @@ class EventType(str, Enum):
     FACTOR_BATCH_FAILED = "factor_batch_failed"
     MODEL_TRAIN_REQUEST = "model_train_request"
     MODEL_TRAINED = "model_trained"
+    MODEL_PREDICTIONS_READY = "model_predictions_ready"
     MODEL_FAILED = "model_failed"
     ALPHA_SIGNAL = "alpha_signal"
     TRADE_SIGNAL = "trade_signal"

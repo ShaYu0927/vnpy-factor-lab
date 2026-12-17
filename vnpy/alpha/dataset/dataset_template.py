@@ -1,13 +1,15 @@
 import time
 from datetime import datetime
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from collections.abc import Callable
 from multiprocessing import get_context
 from multiprocessing.context import BaseContext
 
 import polars as pl
-import pandas as pd
 from tqdm import tqdm
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 from .dataset_utility import (
@@ -59,17 +61,17 @@ class AlphaDataset:
         # 保存尚未计算的因子表达式：因子名 -> 表达式。
         # 表达式可以是字符串，也可以是 Polars Expr。
         self.feature_expressions: dict[str, str | pl.expr.expr.Expr] = {}
-        
+
          # 保存外部已经算好的因子表：因子名 -> 结果表。
         # 结果表预期包含 datetime、vt_symbol、data 列。
         self.feature_results: dict[str, pl.DataFrame] = {}
-        
+
         # 保存标签表达式；空字符串表示没有配置标签计算。
         self.label_expression: str = ""
 
         # 控制学习数据是否接着推理数据的处理结果继续处理。
         self.process_type: str = process_type
-        
+
         # 处理器按注册顺序执行，前一个处理器的输出作为下一个的输入。
         self.infer_processors: list = []
         self.learn_processors: list = []

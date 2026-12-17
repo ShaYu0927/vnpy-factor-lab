@@ -4,17 +4,17 @@ from queue import Queue
 import pytest
 
 from vnpy.alpha.modeling.modeling_event_runtime import register_model_module, ModelResultReceiver
-from vnpy.alpha.modeling.modeling_experiment import demo_frames
+from modeling_data import model_frames
 from vnpy.event.event_engine import ModuleEngine
 from vnpy.event.event_event import EngineEvent, EventType
 
 
 def test_frame_request_trains_configured_model_and_returns_event():
     engine = ModuleEngine()
-    factors, market = demo_frames()
+    factors, market = model_frames()
     try:
         register_model_module(engine, {
-            "model": {"name": "ridge", "parameters": {"alpha": 2.0}},
+            "model": {"name": "transformer", "parameters": {"window_size": 4, "epochs": 1}},
             "backtest": None,
         })
         assert engine.get_context("model").get_state("latest_result") is None
@@ -24,7 +24,7 @@ def test_frame_request_trains_configured_model_and_returns_event():
                                 source="factor")
             assert engine.post_event("model", event)
             result = receiver.wait(event.event_id)
-        assert result.artifact.model.model.alpha == 2.0
+        assert result.artifact.model.window_size == 4
         assert result.split.train.height > 0
         assert result.split.test.height > 0
         assert engine.module_exists("model")
@@ -35,7 +35,7 @@ def test_frame_request_trains_configured_model_and_returns_event():
 
 def test_failure_event_correlates_and_requester_sees_cause():
     engine = ModuleEngine()
-    factors, market = demo_frames()
+    factors, market = model_frames()
     try:
         register_model_module(engine, {"model": {"name": "unknown"}, "backtest": None})
         with ModelResultReceiver(engine, timeout=30) as receiver:
@@ -76,14 +76,14 @@ def test_history_batch_runs_model_via_events_and_saves_artifact(tmp_path, monkey
     from vnpy.factor.factor_history_batch_module import run_batch_via_events
     from vnpy.alpha.modeling.modeling_artifact import ModelArtifact
 
-    factors, market = demo_frames()
+    factors, market = model_frames()
     snapshot = SimpleNamespace(frame=market, snapshot_id="test", load_seconds=0)
     monkeypatch.setattr("vnpy.factor.factor_history_batch.load_market_snapshot",
                         lambda *args: SimpleNamespace(snapshot=snapshot, reused=False))
     alpha = SimpleNamespace(definitions=[1, 2], calculate_parallel=lambda frame, workers: factors)
     runtime = SimpleNamespace(
         parquet=ParquetConfig(root=str(tmp_path), start="2025-01-01", end="2025-04-30"),
-        raw={"modeling": {"enabled": True, "model": {"name": "linear"}, "backtest": None}},
+        raw={"modeling": {"enabled": True, "model": {"name": "transformer", "parameters": {"epochs": 1}}, "backtest": None}},
     )
     engine = ModuleEngine()
     try:
@@ -97,10 +97,10 @@ def test_history_batch_runs_model_via_events_and_saves_artifact(tmp_path, monkey
         summary = run_batch_via_events(engine, runtime, HistoryBatchConfig(1, str(tmp_path)), alpha, [])
         assert ("model", EventType.FACTOR_BATCH_READY, "factor_batch") in posted
         assert not any(kind == EventType.MODEL_TRAIN_REQUEST for _, kind, _ in posted)
-        assert summary["model"]["name"] == "linear"
-        assert ModelArtifact.load(summary["model"]["artifact"]).model.training_info()["fitted"]
+        assert summary["model"]["name"] == "transformer"
+        assert ModelArtifact.load(summary["model"]["artifact"]).model.training_info()["best_epoch"] == 1
         predictions = pl.read_parquet(summary["model"]["predictions"])
-        assert predictions.height == factors.height
+        assert predictions.height == factors.height - 19 * factors["vt_symbol"].n_unique()
         assert set(predictions["segment"].unique()) == {"train", "valid", "test"}
         assert predictions["datetime"].max() == factors["datetime"].max()
         assert predictions["prediction"].is_finite().all()
@@ -112,9 +112,9 @@ def test_history_batch_runs_model_via_events_and_saves_artifact(tmp_path, monkey
 
 def test_factor_selection_boundary_reaches_model_worker():
     engine = ModuleEngine()
-    factors, market = demo_frames()
+    factors, market = model_frames()
     try:
-        register_model_module(engine, {"model": {"name": "linear"}})
+        register_model_module(engine, {"model": {"name": "transformer", "parameters": {"epochs": 1}}})
         with ModelResultReceiver(engine, timeout=30) as receiver:
             event = EngineEvent(EventType.FACTOR_BATCH_READY, {
                 "factors": factors, "market": market, "response_target": receiver.name,
@@ -140,12 +140,12 @@ def test_runtime_rejects_unsupported_event_model_source(tmp_path):
 
 
 def test_application_starts_model_before_factor_calculation(tmp_path, monkeypatch):
-    import polars as pl
+    from pathlib import Path
     from types import SimpleNamespace
     from vnpy.app.app_runtime import ApplicationRuntime
     from vnpy.config.config_runtime_config import ParquetConfig, RuntimeConfig, RunMode
 
-    factors, market = demo_frames()
+    factors, market = model_frames()
     snapshot = SimpleNamespace(frame=market, snapshot_id="test", load_seconds=0)
     monkeypatch.setattr("vnpy.factor.factor_history_batch.load_market_snapshot",
                         lambda *args: SimpleNamespace(snapshot=snapshot, reused=False))
@@ -155,7 +155,7 @@ def test_application_starts_model_before_factor_calculation(tmp_path, monkeypatc
     config = RuntimeConfig(
         RunMode.PARQUET, ParquetConfig(root=str(tmp_path), start="2025-01-01", end="2025-04-30"),
         raw={"history_batch": {"enabled": True, "output_root": str(tmp_path)},
-             "modeling": {"enabled": True, "model": {"name": "linear"}, "backtest": None}},
+             "modeling": {"enabled": True, "model": {"name": "transformer", "parameters": {"epochs": 1}}, "backtest": None}},
         config_dir=tmp_path,
     )
     with ApplicationRuntime() as application:
@@ -163,6 +163,8 @@ def test_application_starts_model_before_factor_calculation(tmp_path, monkeypatc
         posted = []
         original_post = application.module_engine.post_event
         def record_event(target, event):
+            if event.event_type == EventType.FACTOR_BATCH_READY:
+                assert event.get("factors") is factors
             posted.append((target, event.event_type, event.source))
             return original_post(target, event)
         monkeypatch.setattr(application.module_engine, "post_event", record_event)
@@ -174,8 +176,9 @@ def test_application_starts_model_before_factor_calculation(tmp_path, monkeypatc
         monkeypatch.setattr("vnpy.app.app_runtime.AlphaEngine",
                             lambda definitions: SimpleNamespace(definitions=definitions, calculate_parallel=calculate))
         summary = application.run(config)
-        assert pl.read_parquet(summary["factor_file"]).equals(factors)
-        assert summary["model"]["name"] == "linear"
+        assert "factor_file" not in summary
+        assert not (Path(summary["output"]) / "factors.parquet").exists()
+        assert summary["model"]["name"] == "transformer"
         request = ("factor_batch", EventType.FACTOR_BATCH_REQUEST, "application")
         ready = ("model", EventType.FACTOR_BATCH_READY, "factor_batch")
         assert posted.index(request) < posted.index(ready)

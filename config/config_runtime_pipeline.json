@@ -1,0 +1,40 @@
+{
+  "mode": "parquet",
+  "parquet": {
+    "root": "E:/MyCodes/a-share-downloader/data/tencent/daily",
+    "start": "2024-01-01",
+    "end": "2025-12-31",
+    "symbols": "SHSE.600000,SHSE.600009,SHSE.600016,SHSE.600028,SHSE.600030,SHSE.600036,SHSE.600048,SHSE.600050,SHSE.600104,SHSE.600276,SHSE.600519,SHSE.600900",
+    "markets": "SHSE"
+  },
+  "time_split": {"train_fraction": 0.7},
+  "alphas": [
+    {"name": "return_1", "formula": "close / Ref(close, 1) - 1"},
+    {"name": "ma_bias_5", "formula": "close / Mean(close, 5) - 1"}
+  ],
+  "expression_iteration": {
+    "enabled": false,
+    "search_space": {"windows": [1, 3, 5, 10], "max_lookback": 20}
+  },
+  "genetic_search": {
+    "enabled": true,
+    "select_top": 4,
+    "evolution": {
+      "population_size": 10, "generations": 2, "elite_size": 2,
+      "period": 5, "entry_offset": 1, "min_assets": 6, "seed": 42
+    }
+  },
+  "history_batch": {"enabled": true, "workers": 1, "output_root": "../data/history_batch"},
+  "modeling": {
+    "enabled": true,
+    "factors": {"pool": null},
+    "label": {"horizon": 5, "entry_offset": 1},
+    "split": {"train_ratio": 0.7, "valid_ratio": 0.15},
+    "model": {
+      "name": "transformer",
+      "parameters": {"window_size": 20, "width": 32, "heads": 4, "layers": 1, "epochs": 2, "batch_size": 256}
+    },
+    "backtest": {"enabled": true, "top_k": 3, "rebalance_every": 5, "entry_offset": 1},
+    "timeout_seconds": 300
+  }
+}

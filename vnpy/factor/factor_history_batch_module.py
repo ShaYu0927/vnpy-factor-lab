@@ -1,10 +1,8 @@
 ﻿"""Event-driven module for historical batch factor calculation."""
+from functools import partial
 from queue import Empty, Queue
 from threading import Lock
 from uuid import uuid4
-from datetime import datetime
-
-import polars as pl
 
 from vnpy.event.event_base_module import BaseModule, make_module_entry
 from vnpy.event.event_event import EngineEvent, EventType
@@ -23,16 +21,19 @@ class HistoryBatchModule(BaseModule):
         try:
             runtime = event.get("runtime")
             model_config = event.get("modeling", {})
+            pool = event.get("pool")
             on_factors_ready = None
             if model_config.get("enabled", False):
                 # 批量计算完成后，将已有的因子表和行情表交给模型训练。
-                on_factors_ready = lambda factors, market, output: self._publish_factors(
-                    factors, market, output, model_config
+                on_factors_ready = partial(
+                    self._publish_factors, model_config=model_config,
+                    factor_train_end=pool.train_end_exclusive if pool else
+                    model_config.get("factors", {}).get("train_end_exclusive"),
                 )
             result = run_history_batch(
                 runtime, event.get("options"), event.get("alpha_engine"),
                 event.get("definitions"), module_engine=self.ctx.engine,
-                evaluation=event.get("evaluation"), on_factors_ready=on_factors_ready,
+                evaluation=event.get("evaluation"), on_factors_ready=on_factors_ready, pool=pool,
             )
         except Exception as exc:
             # 携带原请求 ID 返回异常，让调用方识别对应的失败任务。
@@ -45,54 +46,14 @@ class HistoryBatchModule(BaseModule):
         self.post(target, EventType.FACTOR_BATCH_COMPLETED,
                   {"result": result, "request_id": event.event_id})
 
-    def _publish_factors(self, factors, market, output, model_config):
-        """发送因子和行情，等待本次模型训练完成后保存模型。"""
-        from vnpy.alpha.modeling.modeling_event_runtime import MODEL_MODULE, ModelResultReceiver
+    def _publish_factors(self, factors, market, output, *, model_config, factor_train_end):
+        """发送当前批次的因子、行情和配置，接收模型模块的输出摘要。"""
+        from vnpy.alpha.modeling.modeling_event_runtime import submit_factor_batch
 
-        if not self.ctx.engine.is_module_started(MODEL_MODULE):
-            raise RuntimeError("model module must be started before factor batch calculation")
-        # 临时接收器接收模型的成功或失败事件，退出时会清理。
-        with ModelResultReceiver(self.ctx.engine, timeout=model_config.get("timeout_seconds", 300)) as receiver:
-            event = EngineEvent(
-                event_type=EventType.FACTOR_BATCH_READY,
-                source=self.name,
-                data={"factors": factors, "market": market, "response_target": receiver.name,
-                      "factor_train_end": model_config.get("factors", {}).get("train_end_exclusive")},
-            )
-            # 模型模块的 handle 方法接收事件并启动训练。
-            if not self.ctx.engine.post_event(MODEL_MODULE, event):
-                raise RuntimeError("model module rejected factor-ready event")
-            # 按事件 ID 等待对应结果；训练失败或等待超时会向上抛出异常。
-            result = receiver.wait(event.event_id)
-        # 保存训练产物，并将样本数和测试指标加入批次摘要。
-        model_path = output / "model.pkl"
-        result.artifact.save(model_path)
-        features = result.artifact.feature_names
-        usable = factors.select("datetime", "vt_symbol", *features).filter(
-            pl.all_horizontal([pl.col(name).is_finite().fill_null(False) for name in features])
+        return submit_factor_batch(
+            self.ctx.engine, factors, market, source=self.name, config=model_config,
+            factor_train_end=factor_train_end, output=output,
         )
-        predictions = result.artifact.predict_frame(usable)
-        split = result.split.metadata
-        valid_start = datetime.fromisoformat(split["valid_start"])
-        test_start = datetime.fromisoformat(split["test_start"])
-        predictions = predictions.with_columns(
-            pl.when(pl.col("datetime") < pl.lit(valid_start).cast(predictions.schema["datetime"])).then(pl.lit("train"))
-            .when(pl.col("datetime") < pl.lit(test_start).cast(predictions.schema["datetime"])).then(pl.lit("valid"))
-            .otherwise(pl.lit("test")).alias("segment")
-        )
-        prediction_path = output / "predictions.parquet"
-        predictions.write_parquet(prediction_path)
-        predictions.write_csv(output / "predictions.csv")
-        return {"model": {
-            "name": model_config.get("model", {}).get("name", "linear"),
-            "artifact": str(model_path),
-            "training_samples": result.split.train.height,
-            "test_samples": result.split.test.height,
-            "predictions": str(prediction_path),
-            "prediction_rows": predictions.height,
-            "prediction_segment": "signal-date split; train predictions are in-sample; labels may be unavailable",
-            "factor_train_end_exclusive": model_config.get("factors", {}).get("train_end_exclusive"),
-        }}
 
 
 history_batch_module_entry = make_module_entry(HistoryBatchModule)
@@ -108,7 +69,7 @@ def register_history_batch_module(engine):
             raise RuntimeError("could not start history batch factor module")
 
 
-def run_batch_via_events(engine, runtime, options, alpha_engine, definitions, *, evaluation=None, modeling=None):
+def run_batch_via_events(engine, runtime, options, alpha_engine, definitions, *, evaluation=None, modeling=None, pool=None):
     """发送批量计算请求，并等待与该请求匹配的完成或失败事件。"""
     node = engine.get_module(FACTOR_BATCH_MODULE)
     # 工作线程不能等待自己处理请求，否则会发生死锁。
@@ -120,7 +81,7 @@ def run_batch_via_events(engine, runtime, options, alpha_engine, definitions, *,
     replies = Queue()
     event = EngineEvent(EventType.FACTOR_BATCH_REQUEST, {
         "runtime": runtime, "options": options, "alpha_engine": alpha_engine,
-        "definitions": definitions, "evaluation": evaluation, "response_target": receiver,
+        "definitions": definitions, "evaluation": evaluation, "response_target": receiver, "pool": pool,
         "modeling": runtime.raw.get("modeling", {}) if modeling is None else modeling,
     }, source="application")
 
@@ -142,7 +103,7 @@ def run_batch_via_events(engine, runtime, options, alpha_engine, definitions, *,
                 break
             except Empty:
                 if not engine.is_module_started(FACTOR_BATCH_MODULE):
-                    raise RuntimeError("factor batch module stopped before returning a result")
+                    raise RuntimeError("factor batch module stopped before returning a result") from None
         if response.get("request_id") != event.event_id:
             raise RuntimeError("received an unrelated factor batch result event")
         if response.event_type == EventType.FACTOR_BATCH_FAILED:

@@ -21,13 +21,14 @@ from .modeling_dataset import (
 from .modeling_factor_selection import AlphaFactorSelector, FactorSelectionResult
 from .modeling_preprocessing import StandardFeaturePipeline
 from .modeling_schema import FactorObservation
+from .modeling_sequence import factor_windows
 
 
 @dataclass(frozen=True, slots=True)
 class TrainingConfig:
     horizon: int = 5
     entry_offset: int = 1
-    standardize: bool = False
+    standardize: bool = True
     factor_selector: AlphaFactorSelector | None = None
     reweighter: Reweighter | None = None
     splitter: ChronologicalSplitter | None = None
@@ -52,7 +53,7 @@ class AlphaModelWorkflow:
         feature_names: Sequence[str],
         horizon: int = 5,
         model: AlphaModel | None = None,
-        standardize: bool = False,
+        standardize: bool = True,
         factor_selector: AlphaFactorSelector | None = None,
         reweighter: Reweighter | None = None,
         entry_offset: int = 1,
@@ -75,7 +76,7 @@ class AlphaModelWorkflow:
         self.builder = ForwardReturnDatasetBuilder(self.feature_names, horizon, entry_offset,)
         self.splitter = splitter or ChronologicalSplitter()
         self.standardize = standardize
-        self.model = model if model is not None else create_model("linear")
+        self.model = model
         self.model_factory = model_factory
         self.horizon = horizon
         self.entry_offset = entry_offset
@@ -114,14 +115,11 @@ class AlphaModelWorkflow:
         """Prepare data and fit an independent model and preprocessor."""
         if (market["datetime"].n_unique() != market.select(pl.col("datetime").dt.date()).n_unique()):
             raise ValueError("model workflow requires one daily snapshot per date")
-        # 按日期和股票关联因子、行情及前瞻收益标签，再按交易日切分。
-        # 切分器会剔除标签结束时间跨越下一数据集边界的样本。
-        labeled = self.builder.build_frames(factors, market)
         sessions = market["datetime"].unique().sort().to_list()
-        raw_split = self.splitter.split(labeled, sessions=sessions)
         if factor_train_end is not None:
             trained_until = datetime.fromisoformat(factor_train_end)
-            boundary = datetime.fromisoformat(raw_split.metadata["valid_start"])
+            valid_index, _ = self.splitter.boundaries(len(sessions))
+            boundary = datetime.fromisoformat(sessions[valid_index].isoformat())
             # 无时区信息的日线时间按交易所当地时间处理。
             if boundary.tzinfo is None:
                 trained_until = trained_until.replace(tzinfo=None)
@@ -131,39 +129,31 @@ class AlphaModelWorkflow:
                 raise ValueError(
                     "factor selection used data beyond the model training boundary; regenerate the pool on training data or move the split"
                 )
+        # Select daily factors before windowing so that all lags have the same channels.
         factor_selection = None
+        daily_features = self.feature_names
         if self.factor_selector is not None:
-            # 如配置了因子筛选器，只允许它查看训练集。
-            factor_selection = self.factor_selector.select(
-                raw_split.train,
-                self.feature_names,
-            )
-            selected_features = factor_selection.selected_features
-            selected_columns = [
-                "datetime",
-                "vt_symbol",
-                *selected_features,
-                "label",
-            ]
-            raw_split = DatasetSplit(
-                raw_split.train.select(selected_columns),
-                raw_split.valid.select(selected_columns),
-                raw_split.test.select(selected_columns),
-                raw_split.metadata,
-            )
-        else:
-            selected_features = self.feature_names
-        # 只用训练集拟合预处理参数，再用同一组参数转换三个数据集。
-        preprocessor = StandardFeaturePipeline(selected_features, enabled=self.standardize)
+            daily = self.builder.build_frames(factors, market)
+            train = self.splitter.split(daily, sessions=sessions).train
+            factor_selection = self.factor_selector.select(train, daily_features)
+            daily_features = factor_selection.selected_features
+
         if self.model_factory is not None:
             model = self.model_factory()
+        elif self.model is None:
+            model = create_model()
         else:
-            try:
-                model = deepcopy(self.model)
-            except Exception as exc:
-                raise TypeError(
-                    "model cannot be copied; provide model_factory to create a fresh model"
-                ) from exc
+            model = deepcopy(self.model)
+
+        window_size = getattr(model, "window_size", None)
+        selected_features = daily_features
+        if window_size is not None:
+            factors = factor_windows(factors, market, daily_features, window_size)
+            selected_features = tuple(factors.columns[2:])
+        builder = ForwardReturnDatasetBuilder(selected_features, self.horizon, self.entry_offset)
+        labeled = builder.build_frames(factors, market)
+        raw_split = self.splitter.split(labeled, sessions=sessions)
+        preprocessor = StandardFeaturePipeline(selected_features, enabled=self.standardize)
         preprocessor.fit(raw_split.train)
         split = DatasetSplit(
             preprocessor.transform(raw_split.train),
@@ -184,6 +174,7 @@ class AlphaModelWorkflow:
             feature_names=selected_features,
             label_horizon=self.horizon,
         )
+        artifact.metadata.update(daily_features=daily_features, window_size=window_size)
         artifact.metadata["label_entry_offset"] = self.entry_offset
         artifact.metadata["time_split"] = split.metadata
         artifact.metadata["preprocessing_fit"] = "train only"

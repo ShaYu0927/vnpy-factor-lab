@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from collections.abc import Sequence
 
 import numpy as np
-import pandas as pd
 import polars as pl
 
 
@@ -189,6 +188,8 @@ class AlphaAnalyzer:
         names = tuple(feature_names or (name for name in dataset.columns if name not in required))
         if not names:
             raise ValueError("dataset must contain at least one alpha column")
+
+        import pandas as pd
 
         frame = dataset.select(["datetime", "vt_symbol", *names, "label"]).to_pandas()
         rows: list[dict[str, object]] = []

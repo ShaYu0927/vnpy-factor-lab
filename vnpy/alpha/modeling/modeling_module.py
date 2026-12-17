@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+from concurrent.futures import Future
+
+import polars as pl
+
 from vnpy.event.event_base_module import BaseModule, make_module_entry
 from vnpy.event.event_event import EngineEvent, EventType
+from .modeling_output import export_batch
 
 from .modeling_service import (
     DefaultModelTrainingService,
@@ -26,17 +31,16 @@ class ModelModule(BaseModule):
         response_target = event.get("response_target") or event.source
         try:
             if event.event_type == EventType.FACTOR_BATCH_READY:
-                config = self.get_config("modeling", {})
-                factors = event.get("factors")
-                features = config.get("feature_names")
-                if features is None and hasattr(factors, "columns"):
-                    features = [name for name in factors.columns if name not in {"datetime", "vt_symbol"}]
-                request = frame_training_request_from_event({**event.data, "feature_names": features, "config": config})
+                config = event.get("config", self.get_config("modeling", {}))
+                request = frame_training_request_from_event({**event.data, "config": config})
             else:
                 request = (frame_training_request_from_event(event.data)
                            if "factors" in event.data or "market" in event.data
                            else training_request_from_event(event.data))
             result = self.training_service.train(request)
+            summary = None
+            if event.event_type == EventType.FACTOR_BATCH_READY and event.get("output") is not None:
+                summary = self._finish_batch(result, request, event.get("output"))
         except Exception as exc:
             self.set_state("latest_error", exc)
             if response_target:
@@ -55,8 +59,25 @@ class ModelModule(BaseModule):
                 target=response_target,
                 event_type=EventType.MODEL_TRAINED,
                 symbol=event.symbol,
-                data={"result": result, "request_id": event.event_id},
+                data={"result": result, "summary": summary, "request_id": event.event_id},
             )
+
+    def _finish_batch(self, result, request, output):
+        model, predictions = export_batch(result, request, output)
+        summary = {"model": model}
+        target = request.config.get("prediction_target")
+        if target:
+            # 策略模块只能收到测试期的预测和行情，不能访问训练标签或模型对象。
+            test = predictions.filter(pl.col("segment") == "test")
+            market = request.market.filter(pl.col("datetime") >= test["datetime"].min())
+            reply = Future()
+            if not self.post(target, EventType.MODEL_PREDICTIONS_READY, {
+                "predictions": test, "market": market, "output": output, "reply": reply,
+                "backtest": request.config["backtest"],
+            }):
+                raise RuntimeError("strategy rejected model predictions")
+            summary["backtest"] = reply.result(timeout=request.config.get("timeout_seconds", 300))
+        return summary
 
     @property
     def training_service(self) -> ModelTrainingService:

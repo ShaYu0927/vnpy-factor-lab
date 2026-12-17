@@ -103,6 +103,43 @@ def _component_settings(raw: dict[str, Any], name: str) -> dict[str, Any]:
     return deepcopy(section)
 
 
+def _prepare_training_options(
+    config: RuntimeConfig, modeling: dict[str, Any], genetic: GeneticReplayConfig | None,
+) -> None:
+    """Validate training sources and resolve paths on a private copy of the settings."""
+    if "prediction_target" in modeling:
+        raise ValueError("prediction_target is assigned by the application")
+    factors = modeling.get("factors", {})
+    if not isinstance(factors, dict):
+        raise ValueError("modeling.factors must be an object")
+    path = factors.get("pool")
+    if path is not None:
+        if not isinstance(path, str) or not path.strip():
+            raise ValueError("modeling.factors.pool must be a nonempty path")
+        if genetic is not None:
+            raise ValueError("choose genetic_search or modeling.factors.pool, not both")
+        modeling["factors"]["pool"] = str((config.config_dir / Path(path).expanduser()).resolve())
+    if factors.get("file") or modeling.get("market", {}).get("file"):
+        raise ValueError("precomputed file pairs require the modeling_experiment entry point")
+    if modeling.get("backtest") is not None:
+        backtest = _component_settings(modeling, "backtest")
+        if backtest.get("enabled"):
+            backtest.setdefault("entry_offset", modeling.get("label", {}).get("entry_offset", 1))
+            modeling["backtest"] = backtest
+    if genetic is not None:
+        split = modeling.setdefault("split", {})
+        if not isinstance(split, dict):
+            raise ValueError("modeling.split must be an object")
+        ratio = split.setdefault("train_ratio", config.time_split.train_fraction)
+        if isinstance(ratio, bool) or not isinstance(ratio, (int, float)) or not 0 < ratio < 1:
+            raise ValueError("modeling.split.train_ratio must be between zero and one")
+        split.setdefault("valid_ratio", (1 - ratio) / 2)
+        if ratio < config.time_split.train_fraction:
+            raise ValueError("genetic_search would overlap modeling validation")
+        if genetic.diversity_threshold is not None:
+            raise ValueError("genetic_search.diversity is not supported by synergistic pool selection")
+
+
 def _parse_runtime_options(config: RuntimeConfig) -> RuntimeOptions:
     raw, base = config.raw, config.config_dir
     parquet_import = _component_settings(raw, "parquet_import")
@@ -112,19 +149,22 @@ def _parse_runtime_options(config: RuntimeConfig) -> RuntimeOptions:
     genetic = parse_genetic_replay_config(genetic_section, base, config.time_split)
     pool = parse_factor_pool_config(raw.get("factor_pool", {}), base)
     importing = parquet_import.get("enabled", False)
-    if modeling.get("enabled", False) and (
-        batch is None or genetic is not None or pool is not None or importing
-    ):
-        raise ValueError("event-driven modeling requires history_batch; disable genetic_search, factor_pool and parquet_import")
+    training = modeling.get("enabled", False)
+    if training:
+        if batch is None or pool is not None or importing:
+            raise ValueError("event-driven modeling requires history_batch; disable factor_pool replay and parquet_import")
+        _prepare_training_options(config, modeling, genetic)
     if batch is not None and importing:
         raise ValueError("history_batch and parquet_import cannot both be enabled")
-    if genetic is not None and (batch is not None or importing):
+    if genetic is not None and ((batch is not None and not training) or importing):
         raise ValueError("genetic_search requires replay; disable history_batch and parquet_import")
     if pool is not None:
         validate_pool_replay(raw, config.parquet)
 
     expression_section = raw.get("expression_iteration", {})
     iteration = runtime_iteration_config(expression_section, base)
+    if training and (genetic or modeling.get("factors", {}).get("pool")) and iteration is not None:
+        raise ValueError("disable expression_iteration when training from a selected pool")
     try:
         space = (iteration.search_space if iteration is not None
                  else SearchSpace(**expression_section.get("search_space", {})))

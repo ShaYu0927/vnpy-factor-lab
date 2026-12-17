@@ -11,16 +11,19 @@ from pathlib import Path
 from collections.abc import Sequence
 
 import numpy as np
+import polars as pl
 
 from .alpha_definition import AlphaDefinition
 from .alpha_engine import AlphaEngine, AlphaSample
 from .alpha_formula import Alpha
+from .alpha_sample_diagnostics import with_history_counts
 from .alpha_normalization import POOL_NORMALIZATION, normalize_cross_section
 
 
 @dataclass(frozen=True)
 class FrozenAlphaPool:
-    """A daily combination with fixed formula order and signed weights.
+    """
+    A daily combination with fixed formula order and signed weights.
 
     Legacy research snapshots marked inference_ready=false are supported when
     they declare the normalization and warmup contract. Loading never fits or
@@ -84,6 +87,19 @@ class FrozenAlphaPool:
     @property
     def identifier(self) -> str:
         return sha256(self.snapshot).hexdigest()
+
+    @property
+    def train_end_exclusive(self) -> str:
+        """保留原始时区，防止调用方覆盖筛选边界。"""
+        return json.loads(self.snapshot)["sample"]["train_end_exclusive"]
+
+    def filter_warmup(self, factors: pl.DataFrame, market: pl.DataFrame) -> pl.DataFrame:
+        """训练时保留每个成员列，使用与筛选阶段相同的逐股预热长度。"""
+        keys = ["datetime", "vt_symbol"]
+        eligible = with_history_counts(market.select(keys)).filter(
+            pl.col("history_bars") >= self.warmup_bars
+        )
+        return factors.join(eligible.select(keys), on=keys, how="semi")
 
     def merge_definitions(self, definitions: Sequence[Alpha | AlphaDefinition]) -> tuple[Alpha | AlphaDefinition, ...]:
         merged = {item.name: item for item in definitions}

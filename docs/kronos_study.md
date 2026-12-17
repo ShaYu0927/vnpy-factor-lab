@@ -1,6 +1,8 @@
 # Kronos 如何从历史量价预测下一根 K 线
 
-> 论文学习笔记 · 2026-12-16 · 对照 [Shi 等人的论文原文](https://arxiv.org/html/2508.02739v1)、[官方实现](https://github.com/shiyu-coder/Kronos/tree/67b630e67f6a18c9e9be918d9b4337c960db1e9a) 和 [本项目时序入口](../README.md#单只股票的时序模型)。
+> 本文保存历史研究记录。文中的本地实现对应 Git 提交 9ca645f，现行项目只保留多因子 Transformer。
+
+> 论文学习笔记 · 2026-12-16 · 对照 [Shi 等人的论文原文](https://arxiv.org/html/2508.02739v1)、[官方实现](https://github.com/shiyu-coder/Kronos/tree/67b630e67f6a18c9e9be918d9b4337c960db1e9a)。
 
 假设今天收盘时，一只股票涨了 2%，成交量比昨天增加了 50%。如果前面是连续缩量下跌，和前面是连续放量上涨，模型会对明天给出相同的预测吗？
 
@@ -158,15 +160,7 @@ IC 衡量线性相关程度，RankIC 衡量排名的一致性。无论哪种相�
 | 4 | [自回归生成循环](https://github.com/shiyu-coder/Kronos/blob/67b630e67f6a18c9e9be918d9b4337c960db1e9a/model/kronos.py#L436) | `sample_pre` 怎样传入 `decode_s2`，新编号如何接回窗口 |
 | 5 | [分词器训练前向过程](https://github.com/shiyu-coder/Kronos/blob/67b630e67f6a18c9e9be918d9b4337c960db1e9a/model/kronos.py#L74) 和 [主模型训练前向过程](https://github.com/shiyu-coder/Kronos/blob/67b630e67f6a18c9e9be918d9b4337c960db1e9a/model/kronos.py#L254) | 对照两次重建与两个预测头，找出各自要拟合的对象 |
 
-### 项目里的对应位置
-
-| 文件 | 关注点 |
-| --- | --- |
-| [dataset_time_series.py](../vnpy/alpha/dataset/dataset_time_series.py) | `windows` 把历史输入和目标分开，`latest` 只需要历史行情和未来日期 |
-| [model_template.py](../vnpy/alpha/model/model_template.py) | `TimeSeriesModel` 规定预测接口，可训练模型另有 `fit` |
-| [models_time_series.py](../vnpy/alpha/model/models/models_time_series.py) | `KronosAdapter` 调用外部预测器，检查返回日期。标准化和解码由官方预测器处理 |
-| [modeling_time_series.py](../vnpy/alpha/modeling/modeling_time_series.py) | `run` 按目标日期切分，只有可训练模型进入拟合。预训练模型的 `trained_through=None` 表示此流程没有记录拟合截止时间 |
-| [test_time_series.py](../tests/test_time_series.py) | 用模拟预测器检验字段与日期传递，另用岭回归验证保存和恢复 |
+本地源码对照请查看历史提交 `9ca645f` 中的单股时序模块。
 
 ## 8. 三个可以复查的练习
 
@@ -188,14 +182,7 @@ IC 衡量线性相关程度，RankIC 衡量排名的一致性。无论哪种相�
 
 </details>
 
-**练习三，跑通已有框架。** 在项目根目录、已安装依赖的环境中运行下面两条命令。
-
-```powershell
-.\.venv\Scripts\python.exe -m pytest -q tests/test_time_series.py
-.\.venv\Scripts\python.exe -m vnpy.alpha.modeling.modeling_series_experiment --demo
-```
-
-打开命令输出目录中的 `manifest.json` 核对样本数，再从 `predictions.csv` 任选一行，确认 `as_of` 早于 `datetime`。检查 `model` 和 `synthetic` 字段，应看到 `ridge` 和 `true`。这一步验证框架和合成数据流程，真实 Kronos 实验还需要匹配的分词器、模型权重和可追溯的行情数据。
+**练习三，比较输入。** 对照[当前模型](../vnpy/alpha/model/models/models_transformer.py)，说明每日因子向量与 Kronos 的离散量价编码有何区别，分别预测什么目标。
 
 ## 参考资料
 

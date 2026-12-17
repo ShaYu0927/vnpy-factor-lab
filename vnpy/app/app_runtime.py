@@ -4,14 +4,17 @@
 
 from __future__ import annotations
 
+import json
 from types import TracebackType
 
 from vnpy.alpha.alpha_engine import AlphaEngine
+from vnpy.alpha.alpha_pool import FrozenAlphaPool
+from vnpy.alpha.mining.mining_pool import PoolConfig
 from vnpy.alpha.mining import mining_runtime
 from vnpy.alpha.mining.mining_evolution import search
+from vnpy.alpha.model.model_factory import resolve_model_class
 from vnpy.common.common_logger import get_logger
 from vnpy.alpha.modeling.modeling_event_runtime import register_model_module
-from vnpy.alpha.modeling.modeling_runtime_evaluation import run_factor_evaluation
 from vnpy.config.config_runtime_config import RunMode, RuntimeConfig
 from vnpy.datafeed.datafeed_data_market_module import unregister_market_module
 from vnpy.event.event_engine import ModuleEngine
@@ -20,6 +23,7 @@ from vnpy.factor.factor_history_batch_module import run_batch_via_events
 from vnpy.factor.factor_parquet_batch_runner import calculate_imported_alphas, import_parquet_history
 from vnpy.factor.factor_pool_runtime import run_pool_replay
 from vnpy.replay.replay_parquet import ParquetReplay, parse_symbols
+from vnpy.strategy.strategy_ranking import register_ranking_module
 
 
 class ApplicationRuntime:
@@ -82,6 +86,8 @@ class ApplicationRuntime:
         setting = config.parquet
         if options.factor_pool is not None:
             return run_pool_replay(config, options.factor_pool, replay=self.replay.run)
+        if options.modeling.get("enabled", False):
+            return self._run_training(config)
         if options.genetic_search is not None:
             # GP 分支在训练段完成演化后直接返回候选和诊断。
             result = search(
@@ -94,6 +100,8 @@ class ApplicationRuntime:
             return {"genetic_search": result}
 
         evaluation = options.factor_evaluation
+        if evaluation is not None:
+            from vnpy.alpha.modeling.modeling_runtime_evaluation import run_factor_evaluation
         # 批量计算、导入计算和普通回放共用解析后的因子配置。
         resolved = mining_runtime.prepare_runtime_alphas(config)
         raw_alphas = resolved.as_config()
@@ -106,12 +114,6 @@ class ApplicationRuntime:
         if batch_options is not None:
             if alpha_engine is None:
                 raise ValueError("history batch requires at least one alpha")
-            if options.modeling.get("enabled", False):
-                # 先启动模型模块，批量因子就绪后由事件触发训练。
-                register_model_module(self.module_engine, options.modeling)
-                return run_batch_via_events(self.module_engine, config, batch_options,
-                                            alpha_engine, raw_alphas, evaluation=evaluation,
-                                            modeling=options.modeling)
             return run_history_batch(config, batch_options, alpha_engine, raw_alphas,
                                      module_engine=self.module_engine, evaluation=evaluation)
         if options.parquet_import.get("enabled", False):
@@ -133,3 +135,42 @@ class ApplicationRuntime:
         if evaluation is not None:
             result["evaluation"] = run_factor_evaluation(config, evaluation, alpha_engine, raw_alphas)
         return result
+
+    def _run_training(self, config: RuntimeConfig) -> dict:
+        """固定公式、已有池和本次搜索产生的池共用同一批量训练流程。"""
+        options = config.options
+        modeling = options.modeling
+        # 在耗时的搜索与可选评价前检查训练依赖。
+        resolve_model_class(modeling.get("model", {}).get("name", "transformer"))
+        genetic = options.genetic_search
+        path = modeling.get("factors", {}).get("pool")
+        pool = None
+        evolution = None
+        if genetic is not None:
+            evolution = search(
+                config, genetic.evolution, evaluate_holdout=False,
+                pool_config=PoolConfig(capacity=genetic.select_top), module_engine=self.module_engine,
+            )
+            if not evolution.pool or not evolution.pool.get("alphas"):
+                raise ValueError("genetic_search selected no training factors")
+            pool = FrozenAlphaPool.from_bytes(json.dumps(evolution.pool, ensure_ascii=False).encode())
+        elif path:
+            pool = FrozenAlphaPool.load(path)
+
+        if pool is not None:
+            resolved = mining_runtime.RuntimeAlphas(pool.alphas)
+        else:
+            resolved = mining_runtime.prepare_runtime_alphas(config)
+        if not resolved.definitions:
+            raise ValueError("history batch requires at least one alpha")
+        engine = AlphaEngine(resolved.definitions)
+        if (modeling.get("backtest") or {}).get("enabled", False):
+            modeling = {**modeling, "prediction_target": register_ranking_module(self.module_engine)}
+        register_model_module(self.module_engine, modeling)
+        summary = run_batch_via_events(
+            self.module_engine, config, options.history_batch, engine, resolved.as_config(),
+            evaluation=options.factor_evaluation, modeling=modeling, pool=pool,
+        )
+        if evolution is not None:
+            summary["genetic_search"] = evolution
+        return summary

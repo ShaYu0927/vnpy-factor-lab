@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 import polars as pl
 
 from vnpy.alpha.model.model_factory import create_model
@@ -39,7 +40,7 @@ class ModelTrainingRequest:
     evaluate_factors: bool = False
     min_abs_ic: float = 0.02
     min_abs_ic_ir: float = 0.20
-    model_name: str = "linear"
+    model_name: str = "transformer"
     model_parameters: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
@@ -59,7 +60,7 @@ class ModelTrainingService(ABC):
     """Polymorphic model-training boundary (C++ pure-virtual equivalent)."""
 
     @abstractmethod
-    def train(self, request: ModelTrainingRequest) -> Any:
+    def train(self, request: ModelTrainingRequest | FrameTrainingRequest) -> Any:
         """Train a model and return an implementation-specific result."""
         raise NotImplementedError
 
@@ -67,7 +68,7 @@ class ModelTrainingService(ABC):
 class DefaultModelTrainingService(ModelTrainingService):
     """Run the canonical alpha modeling workflow."""
 
-    def train(self, request: ModelTrainingRequest) -> Any:
+    def train(self, request: ModelTrainingRequest | FrameTrainingRequest) -> Any:
         if isinstance(request, FrameTrainingRequest):
             return train_frame_request(request)
         selector = None
@@ -87,7 +88,7 @@ class DefaultModelTrainingService(ModelTrainingService):
         return ModelTrainingResult(
             training_samples=result.split.train.height,
             test_samples=result.split.test.height,
-            selected_features=result.artifact.feature_names,
+            selected_features=result.artifact.metadata["daily_features"],
             artifact=result.artifact,
         )
 
@@ -108,7 +109,7 @@ def training_request_from_event(data: dict[str, Any]) -> ModelTrainingRequest:
         evaluate_factors=bool(data.get("evaluate_factors", False)),
         min_abs_ic=float(data.get("min_abs_ic", 0.02)),
         min_abs_ic_ir=float(data.get("min_abs_ic_ir", 0.20)),
-        model_name=data.get("model_name", "linear"),
+        model_name=data.get("model_name", "transformer"),
         model_parameters=data.get("model_parameters"),
     )
 
@@ -129,10 +130,14 @@ def frame_training_request_from_event(data: dict[str, Any]) -> FrameTrainingRequ
     features, config = data.get("feature_names"), data.get("config", {})
     if not isinstance(factors, pl.DataFrame) or not isinstance(market, pl.DataFrame):
         raise TypeError("factors and market must be Polars DataFrames")
-    if not isinstance(features, (tuple, list)) or not features or not all(isinstance(x, str) and x for x in features):
-        raise ValueError("feature_names must be a nonempty sequence of names")
     if not isinstance(config, dict):
         raise TypeError("modeling config must be an object")
+    if features is None:
+        features = config.get("feature_names")
+    if features is None:
+        features = [name for name in factors.columns if name not in {"datetime", "vt_symbol"}]
+    if not isinstance(features, (tuple, list)) or not features or not all(isinstance(x, str) and x for x in features):
+        raise ValueError("feature_names must be a nonempty sequence of names")
     return FrameTrainingRequest(factors, market, tuple(features), config, data.get("factor_train_end"))
 
 
@@ -146,16 +151,8 @@ def train_frame_request(request: FrameTrainingRequest):
     model_config = raw.get("model", {})
     parameters = dict(model_config.get("parameters", {}))
 
-    # 获取模型名称，未配置时默认使用线性模型。
-    name = model_config.get("name", "linear")
-
-    if name == "mlp":
-        # MLP 的输入维度应等于因子数量；未配置时自动补充。
-        parameters.setdefault("input_size", len(request.feature_names))
-
-        # 显式配置的输入维度与因子数量不一致时，拒绝继续训练。
-        if parameters["input_size"] != len(request.feature_names):
-            raise ValueError("MLP input_size must match the number of features")
+    # 获取模型名称，未配置时默认使用多因子 Transformer。
+    name = model_config.get("name", "transformer")
 
     # 读取收益标签配置：预测跨度默认 5，入场偏移默认 1。
     label = raw.get("label", {})

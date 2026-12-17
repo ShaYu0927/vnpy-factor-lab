@@ -24,11 +24,15 @@ class ModelArtifact:
     label_horizon: int
     metadata: dict[str, Any] = field(default_factory=dict)
 
-    def predict_frame(self, factors: pl.DataFrame) -> pl.DataFrame:
-        """Predict through AlphaModel, including Torch/LightGBM/custom models."""
+    def predict_frame(self, factors: pl.DataFrame, *, market: pl.DataFrame | None = None) -> pl.DataFrame:
+        """Supply daily factors with their market calendar, or already prepared windows."""
         from .modeling_dataset import FrameDataset
         from vnpy.alpha.alpha_domain import FactorFrame
 
+        if market is not None and self.metadata.get("window_size") is not None:
+            from .modeling_sequence import factor_windows
+
+            factors = factor_windows(factors, market, self.metadata["daily_features"], self.metadata["window_size"])
         frame = FactorFrame(
             factors.select("datetime", "vt_symbol", *self.feature_names)
         ).frame
