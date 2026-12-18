@@ -26,7 +26,7 @@ def load_llm_config(path: str | Path) -> LlmConfig:
     """
     @brief 读取并校验 JSON 配置，将知识库相对路径解析到配置文件目录。
 
-    @param path LLM 配置文件路径。
+    @param path (str | Path) LLM 配置文件路径。
     @return 校验后的 LlmConfig。
     """
     source = Path(path).expanduser().resolve()

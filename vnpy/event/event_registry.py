@@ -22,15 +22,20 @@ class ModuleRegistry:
     """
 
     def __init__(self):
+        """
+        @brief 初始化存放模块节点的线程安全注册表。
+        """
         self._modules: Dict[str, ModuleNode] = {}
         self._lock = RLock()
 
     def register(self, node: ModuleNode) -> bool:
         """
-        注册模块节点。
+        @brief 注册模块节点。
 
         :param node: 模块节点
         :return: True 注册成功 False 注册失败
+
+        @param node (ModuleNode)
         """
         if node is None:
             print("[ModuleRegistry] register failed: node is None")
@@ -46,7 +51,7 @@ class ModuleRegistry:
 
     def unregister(self, name: str) -> Optional[ModuleNode]:
         """
-        从注册表移除模块。
+        @brief 从注册表移除模块。
 
         注意：
         这里只从注册表删除，不负责 stop。
@@ -54,6 +59,8 @@ class ModuleRegistry:
 
         :param name: 模块名称
         :return: 被删除的 ModuleNode 如果不存在则返回 None
+
+        @param name (str)
         """
         with self._lock:
             node = self._modules.pop(name, None)
@@ -66,35 +73,41 @@ class ModuleRegistry:
 
     def get(self, name: str) -> Optional[ModuleNode]:
         """
-        根据模块名查找模块节点
+        @brief 根据模块名查找模块节点
+
+        @param name (str)
         """
         with self._lock:
             return self._modules.get(name)
 
     def exists(self, name: str) -> bool:
         """
-        判断模块是否已经注册
+        @brief 判断模块是否已经注册
+
+        @param name (str)
         """
         with self._lock:
             return name in self._modules
 
     def list_modules(self) -> List[str]:
         """
-        返回所有模块名称
+        @brief 返回所有模块名称
         """
         with self._lock:
             return list(self._modules.keys())
 
     def count(self) -> int:
         """
-        返回当前注册模块数量
+        @brief 返回当前注册模块数量
         """
         with self._lock:
             return len(self._modules)
 
     def for_each(self, callback: Callable[[ModuleNode], None]) -> None:
         """
-        遍历所有模块
+        @brief 遍历所有模块
+
+        @param callback (Callable[[ModuleNode], None])
         """
         with self._lock:
             nodes = list(self._modules.values())
@@ -104,7 +117,7 @@ class ModuleRegistry:
 
     def clear(self) -> None:
         """
-        清空注册表。
+        @brief 清空注册表。
         """
         with self._lock:
             self._modules.clear()

@@ -32,9 +32,19 @@ class ExpressionParser:
     }
 
     def __init__(self, registry: OperatorRegistry | None = None) -> None:
+        """
+        @brief 保存解析表达式所用的算子注册表。
+
+        @param registry (OperatorRegistry | None)
+        """
         self.registry = registry or create_default_registry()
 
     def parse(self, formula: str) -> Node:
+        """
+        @brief 将公式文本解析为项目的表达式树。
+
+        @param formula (str)
+        """
         if not isinstance(formula, str) or not formula.strip():
             raise ValueError("alpha formula must be a non-empty string")
         try:
@@ -44,6 +54,11 @@ class ExpressionParser:
         return self._convert(parsed.body)
 
     def _convert(self, node: ast.expr) -> Node:
+        """
+        @brief 递归转换 Python 语法节点并校验受支持的写法。
+
+        @param node (ast.expr)
+        """
         if isinstance(node, ast.Name):
             return FieldNode(node.id)
         if isinstance(node, ast.Constant):

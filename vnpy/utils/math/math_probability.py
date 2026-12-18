@@ -5,7 +5,12 @@ class ProbabilityMath(MathBase):
 
     @classmethod
     def conditional(cls, joint: float, condition: float) -> float:
-        """P(A | B) = P(A ∩ B) / P(B)"""
+        """
+        @brief P(A | B) = P(A ∩ B) / P(B)
+
+        @param joint (float)
+        @param condition (float)
+        """
         if not cls.is_valid(joint) or not cls.is_valid(condition):
             raise ValueError("概率必须是有限数")
 

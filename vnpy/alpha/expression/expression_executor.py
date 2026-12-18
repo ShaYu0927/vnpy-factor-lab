@@ -13,10 +13,13 @@ class PolarsExecutor:
     输入数据以 (datetime, vt_symbol) 唯一标识一条股票记录。
     """
     def __init__(self, frame: pl.DataFrame) -> None:
-        """校验输入数据，并按股票和时间排序。
+        """
+        @brief 校验输入数据，并按股票和时间排序。
 
         时序算子需要同一只股票的数据按时间排列，因此在执行因子前
         统一完成排序。
+
+        @param frame (pl.DataFrame)
         """
         keys = {"datetime", "vt_symbol"}
         if missing := keys - set(frame.columns):
@@ -29,7 +32,12 @@ class PolarsExecutor:
 
     @staticmethod
     def run_batch(frame: pl.DataFrame, compiled: CompiledBatch) -> pl.DataFrame:
-        """Internal fast path: caller supplies validated, symbol/time-sorted data."""
+        """
+        @brief Internal fast path: caller supplies validated, symbol/time-sorted data.
+
+        @param frame (pl.DataFrame)
+        @param compiled (CompiledBatch)
+        """
         if missing := compiled.fields - set(frame.columns):
             raise ValueError(f"alpha input is missing columns: {', '.join(sorted(missing))}")
         columns = ["datetime", "vt_symbol"] + sorted(compiled.fields - {"datetime", "vt_symbol"})
@@ -59,7 +67,8 @@ class PolarsExecutor:
         )
 
     def run(self, compiled: CompiledExpression, name: str = "data") -> pl.DataFrame:
-        """计算因子并返回 datetime、vt_symbol 和因子值三列。
+        """
+        @brief 计算因子并返回 datetime、vt_symbol 和因子值三列。
 
         Args:
             compiled: 已编译的因子表达式，包含依赖字段、计算阶段和结果表达式。
@@ -67,6 +76,9 @@ class PolarsExecutor:
 
         Returns:
             按时间和股票代码排序的因子数据；无穷大及 NaN 结果转为 null。
+
+        @param compiled (CompiledExpression)
+        @param name (str)
         """
         if not name.isidentifier() or name in {"datetime", "vt_symbol"}:
             raise ValueError("alpha name must be an identifier distinct from the index columns")

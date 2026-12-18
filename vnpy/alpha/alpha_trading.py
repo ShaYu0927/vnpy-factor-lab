@@ -157,7 +157,9 @@ class BarData(BaseData):
     close_price: float = 0
 
     def __post_init__(self) -> None:
-        """"""
+        """
+        @brief 为行情记录补充包含交易所的标的代码。
+        """
         self.vt_symbol: str = f"{self.symbol}.{self.exchange.value}"
 
 
@@ -183,19 +185,21 @@ class OrderData(BaseData):
     reference: str = ""
 
     def __post_init__(self) -> None:
-        """"""
+        """
+        @brief 根据交易所和网关生成委托的全局标识。
+        """
         self.vt_symbol: str = f"{self.symbol}.{self.exchange.value}"
         self.vt_orderid: str = f"{self.gateway_name}.{self.orderid}"
 
     def is_active(self) -> bool:
         """
-        Check if the order is active.
+        @brief Check if the order is active.
         """
         return self.status in ACTIVE_STATUSES
 
     def create_cancel_request(self) -> "CancelRequest":
         """
-        Create cancel request object from order.
+        @brief Create cancel request object from order.
         """
         req: CancelRequest = CancelRequest(
             orderid=self.orderid, symbol=self.symbol, exchange=self.exchange
@@ -222,7 +226,9 @@ class TradeData(BaseData):
     datetime: Datetime | None = None
 
     def __post_init__(self) -> None:
-        """"""
+        """
+        @brief 补充成交对应的标的、委托和成交全局标识。
+        """
         self.vt_symbol: str = f"{self.symbol}.{self.exchange.value}"
         self.vt_orderid: str = f"{self.gateway_name}.{self.orderid}"
         self.vt_tradeid: str = f"{self.gateway_name}.{self.tradeid}"
@@ -239,13 +245,19 @@ class CancelRequest:
     exchange: Exchange
 
     def __post_init__(self) -> None:
-        """"""
+        """
+        @brief 为撤单请求补充包含交易所的标的代码。
+        """
         self.vt_symbol: str = f"{self.symbol}.{self.exchange.value}"
 
 
 def extract_vt_symbol(vt_symbol: str) -> tuple[str, Exchange]:
     """
+    @brief 从带交易所的标的代码拆出标的名称和交易所。
+
     :return: (symbol, exchange)
+
+    @param vt_symbol (str)
     """
     symbol, exchange_str = vt_symbol.rsplit(".", 1)
     return symbol, Exchange(exchange_str)
@@ -253,7 +265,10 @@ def extract_vt_symbol(vt_symbol: str) -> tuple[str, Exchange]:
 
 def round_to(value: float, target: float) -> float:
     """
-    Round price to price tick value.
+    @brief Round price to price tick value.
+
+    @param value (float)
+    @param target (float)
     """
     decimal_value: Decimal = Decimal(str(value))
     decimal_target: Decimal = Decimal(str(target))

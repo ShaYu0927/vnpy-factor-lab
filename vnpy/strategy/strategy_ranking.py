@@ -14,6 +14,11 @@ _REGISTRATION_LOCK = Lock()
 
 class RankingBacktestModule(BaseModule):
     def handle(self, event: EngineEvent) -> None:
+        """
+        @brief 处理模型预测就绪事件并回传排名回测结果。
+
+        @param event (EngineEvent)
+        """
         if event.event_type != EventType.MODEL_PREDICTIONS_READY:
             return
         reply = event.get("reply")
@@ -30,6 +35,11 @@ class RankingBacktestModule(BaseModule):
         reply.set_result(summary)
 
     def _backtest(self, event: EngineEvent) -> dict:
+        """
+        @brief 对测试段预测排序并写出历史回测产物。
+
+        @param event (EngineEvent)
+        """
         predictions = event.get("predictions")
         if predictions.is_empty() or not (predictions["segment"] == "test").fill_null(False).all():
             raise ValueError("ranking requires test predictions only")
@@ -46,6 +56,11 @@ class RankingBacktestModule(BaseModule):
 
 
 def register_ranking_module(engine) -> str:
+    """
+    @brief 在事件引擎中注册并启动历史排名模块。
+
+    @param engine (ModuleEngine)
+    """
     with _REGISTRATION_LOCK:
         if not engine.module_exists(RANKING_MODULE):
             if not engine.register_module(RANKING_MODULE, make_module_entry(RankingBacktestModule), queue_size=8):

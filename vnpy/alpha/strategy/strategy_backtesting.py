@@ -29,7 +29,11 @@ class BacktestingEngine:
     gateway_name: str = "BACKTESTING"
 
     def __init__(self, lab: AlphaLab) -> None:
-        """Constructor"""
+        """
+        @brief Constructor
+
+        @param lab (AlphaLab)
+        """
         self.lab: AlphaLab = lab
 
         self.vt_symbols: list[str] = []
@@ -81,7 +85,17 @@ class BacktestingEngine:
         risk_free: float = 0,
         annual_days: int = 240
     ) -> None:
-        """Set parameters"""
+        """
+        @brief Set parameters
+
+        @param vt_symbols (list[str])
+        @param interval (Interval)
+        @param start (datetime)
+        @param end (datetime)
+        @param capital (int)
+        @param risk_free (float)
+        @param annual_days (int)
+        """
         self.vt_symbols = vt_symbols
         self.interval = interval
 
@@ -106,7 +120,13 @@ class BacktestingEngine:
             self.priceticks[vt_symbol] = setting["pricetick"]
 
     def add_strategy(self, strategy_class: type, setting: dict, signal_df: pl.DataFrame) -> None:
-        """Add strategy"""
+        """
+        @brief Add strategy
+
+        @param strategy_class (type)
+        @param setting (dict)
+        @param signal_df (pl.DataFrame)
+        """
         self.strategy_class = strategy_class
         self.strategy = strategy_class(
             self, strategy_class.__name__, copy(self.vt_symbols), setting
@@ -114,7 +134,9 @@ class BacktestingEngine:
         self.signal_df = signal_df
 
     def load_data(self) -> None:
-        """Load historical data"""
+        """
+        @brief Load historical data
+        """
         logger.info("开始加载历史数据")
 
         if not self.end:
@@ -152,7 +174,9 @@ class BacktestingEngine:
         logger.info("所有历史数据加载完成")
 
     def run_backtesting(self) -> None:
-        """Start backtesting"""
+        """
+        @brief Start backtesting
+        """
         self.strategy.on_init()
         logger.info("策略初始化完成")
 
@@ -172,7 +196,9 @@ class BacktestingEngine:
         logger.info("历史数据回放结束")
 
     def calculate_result(self) -> pl.DataFrame | None:
-        """Calculate daily mark-to-market profit and loss"""
+        """
+        @brief Calculate daily mark-to-market profit and loss
+        """
         logger.info("开始计算逐日盯市盈亏")
 
         if not self.daily_results:
@@ -236,7 +262,9 @@ class BacktestingEngine:
         return self.daily_df
 
     def calculate_statistics(self) -> dict:
-        """Calculate strategy statistics"""
+        """
+        @brief Calculate strategy statistics
+        """
         logger.info("开始计算策略统计指标")
 
         # Initialize statistics
@@ -413,7 +441,9 @@ class BacktestingEngine:
         return statistics
 
     def show_chart(self) -> None:
-        """Display chart"""
+        """
+        @brief Display chart
+        """
         import plotly.graph_objects as go  # type: ignore
         from plotly.subplots import make_subplots  # type: ignore
 
@@ -456,7 +486,11 @@ class BacktestingEngine:
         fig.show()
 
     def show_performance(self, benchmark_symbol: str) -> None:
-        """Display performance metrics"""
+        """
+        @brief Display performance metrics
+
+        @param benchmark_symbol (str)
+        """
         import plotly.graph_objects as go  # type: ignore
         from plotly.subplots import make_subplots  # type: ignore
 
@@ -584,7 +618,12 @@ class BacktestingEngine:
         fig.show()
 
     def update_daily_close(self, bars: dict[str, BarData], dt: datetime) -> None:
-        """Update daily closing price"""
+        """
+        @brief Update daily closing price
+
+        @param bars (dict[str, BarData])
+        @param dt (datetime)
+        """
         d: date = dt.date()
 
         close_prices: dict[str, float] = {}
@@ -602,7 +641,11 @@ class BacktestingEngine:
             self.daily_results[d] = PortfolioDailyResult(d, close_prices)
 
     def new_bars(self, dt: datetime) -> None:
-        """Push historical data"""
+        """
+        @brief Push historical data
+
+        @param dt (datetime)
+        """
         self.datetime = dt
 
         bars: dict[str, BarData] = {}
@@ -645,7 +688,11 @@ class BacktestingEngine:
         self.update_daily_close(self.bars, dt)
 
     def cross_order(self, tradable_bars: dict[str, BarData] | None = None) -> None:
-        """Match limit orders"""
+        """
+        @brief Match limit orders
+
+        @param tradable_bars (dict[str, BarData] | None)
+        """
         if tradable_bars is None:
             tradable_bars = self.bars
 
@@ -740,7 +787,9 @@ class BacktestingEngine:
             self.trades[trade.vt_tradeid] = trade
 
     def get_signal(self) -> pl.DataFrame:
-        """Get model prediction signal for current time"""
+        """
+        @brief Get model prediction signal for current time
+        """
         if not self.datetime:
             self.write_log("尚未开始数据回放，无法加载模型预测值")
             return pl.DataFrame()
@@ -762,7 +811,16 @@ class BacktestingEngine:
         price: float,
         volume: float,
     ) -> list[str]:
-        """Send order"""
+        """
+        @brief Send order
+
+        @param strategy (AlphaStrategy)
+        @param vt_symbol (str)
+        @param direction (Direction)
+        @param offset (Offset)
+        @param price (float)
+        @param volume (float)
+        """
         price = round_to(price, self.priceticks[vt_symbol])
         symbol, exchange = extract_vt_symbol(vt_symbol)
 
@@ -787,7 +845,12 @@ class BacktestingEngine:
         return [order.vt_orderid]
 
     def cancel_order(self, strategy: AlphaStrategy, vt_orderid: str) -> None:
-        """Cancel order"""
+        """
+        @brief Cancel order
+
+        @param strategy (AlphaStrategy)
+        @param vt_orderid (str)
+        """
         if vt_orderid not in self.active_limit_orders:
             return
         order: OrderData = self.active_limit_orders.pop(vt_orderid)
@@ -796,28 +859,43 @@ class BacktestingEngine:
         self.strategy.update_order(order)
 
     def write_log(self, msg: str, strategy: AlphaStrategy | None = None) -> None:
-        """Output log message"""
+        """
+        @brief Output log message
+
+        @param msg (str)
+        @param strategy (AlphaStrategy | None)
+        """
         msg = f"{self.datetime}  {msg}"
         self.logs.append(msg)
 
     def get_all_trades(self) -> list[TradeData]:
-        """Get all trade information"""
+        """
+        @brief Get all trade information
+        """
         return list(self.trades.values())
 
     def get_all_orders(self) -> list[OrderData]:
-        """Get all order information"""
+        """
+        @brief Get all order information
+        """
         return list(self.limit_orders.values())
 
     def get_all_daily_results(self) -> list["PortfolioDailyResult"]:
-        """Get all daily profit and loss information"""
+        """
+        @brief Get all daily profit and loss information
+        """
         return list(self.daily_results.values())
 
     def get_cash_available(self) -> float:
-        """Get current available cash"""
+        """
+        @brief Get current available cash
+        """
         return self.cash
 
     def get_holding_value(self) -> float:
-        """Get current holding market value"""
+        """
+        @brief Get current holding market value
+        """
         holding_value: float = 0
 
         for vt_symbol, pos in self.strategy.pos_data.items():
@@ -833,7 +911,12 @@ class ContractDailyResult:
     """Contract daily profit and loss result"""
 
     def __init__(self, result_date: date, close_price: float) -> None:
-        """Constructor"""
+        """
+        @brief Constructor
+
+        @param result_date (date)
+        @param close_price (float)
+        """
         self.date: date = result_date
         self.close_price: float = close_price
         self.pre_close: float = 0
@@ -853,7 +936,11 @@ class ContractDailyResult:
         self.net_pnl: float = 0
 
     def add_trade(self, trade: TradeData) -> None:
-        """Add trade information"""
+        """
+        @brief Add trade information
+
+        @param trade (TradeData)
+        """
         self.trades.append(trade)
 
     def calculate_pnl(
@@ -864,7 +951,15 @@ class ContractDailyResult:
         long_rate: float,
         short_rate: float
     ) -> None:
-        """Calculate profit and loss"""
+        """
+        @brief Calculate profit and loss
+
+        @param pre_close (float)
+        @param start_pos (float)
+        @param size (float)
+        @param long_rate (float)
+        @param short_rate (float)
+        """
         # If there is no previous close price, use 1 instead to avoid division error
         if pre_close:
             self.pre_close = pre_close
@@ -901,7 +996,11 @@ class ContractDailyResult:
         self.net_pnl = self.total_pnl - self.commission
 
     def update_close_price(self, close_price: float) -> None:
-        """Update daily close price"""
+        """
+        @brief Update daily close price
+
+        @param close_price (float)
+        """
         self.close_price = close_price
 
 
@@ -909,7 +1008,12 @@ class PortfolioDailyResult:
     """Portfolio daily profit and loss result"""
 
     def __init__(self, result_date: date, close_prices: dict[str, float]) -> None:
-        """Constructor"""
+        """
+        @brief Constructor
+
+        @param result_date (date)
+        @param close_prices (dict[str, float])
+        """
         self.date: date = result_date
         self.close_prices: dict[str, float] = close_prices
         self.pre_closes: dict[str, float] = {}
@@ -930,7 +1034,11 @@ class PortfolioDailyResult:
         self.net_pnl: float = 0
 
     def add_trade(self, trade: TradeData) -> None:
-        """Add trade information"""
+        """
+        @brief Add trade information
+
+        @param trade (TradeData)
+        """
         contract_result: ContractDailyResult = self.contract_results[trade.vt_symbol]
         contract_result.add_trade(trade)
 
@@ -942,7 +1050,15 @@ class PortfolioDailyResult:
         long_rates: dict[str, float],
         short_rates: dict[str, float]
     ) -> None:
-        """Calculate profit and loss"""
+        """
+        @brief Calculate profit and loss
+
+        @param pre_closes (dict[str, float])
+        @param start_poses (dict[str, float])
+        @param sizes (dict[str, float])
+        @param long_rates (dict[str, float])
+        @param short_rates (dict[str, float])
+        """
         self.pre_closes = pre_closes
         self.start_poses = start_poses
 
@@ -966,7 +1082,11 @@ class PortfolioDailyResult:
             self.end_poses[vt_symbol] = contract_result.end_pos
 
     def update_close_prices(self, close_prices: dict[str, float]) -> None:
-        """Update daily close prices"""
+        """
+        @brief Update daily close prices
+
+        @param close_prices (dict[str, float])
+        """
         self.close_prices.update(close_prices)
 
         for vt_symbol, close_price in close_prices.items():

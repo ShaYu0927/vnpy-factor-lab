@@ -8,7 +8,12 @@ from .dataset_utility import DataProxy
 
 
 def less(feature1: DataProxy, feature2: DataProxy | float) -> DataProxy:
-    """Return the minimum value between two features"""
+    """
+    @brief Return the minimum value between two features
+
+    @param feature1 (DataProxy)
+    @param feature2 (DataProxy | float)
+    """
     if isinstance(feature2, DataProxy):
         df_merged: pl.DataFrame = feature1.df.join(feature2.df, on=["datetime", "vt_symbol"])
     else:
@@ -24,7 +29,12 @@ def less(feature1: DataProxy, feature2: DataProxy | float) -> DataProxy:
 
 
 def greater(feature1: DataProxy, feature2: DataProxy | float) -> DataProxy:
-    """Return the maximum value between two features"""
+    """
+    @brief Return the maximum value between two features
+
+    @param feature1 (DataProxy)
+    @param feature2 (DataProxy | float)
+    """
     if isinstance(feature2, DataProxy):
         df_merged: pl.DataFrame = feature1.df.join(feature2.df, on=["datetime", "vt_symbol"])
 
@@ -41,7 +51,11 @@ def greater(feature1: DataProxy, feature2: DataProxy | float) -> DataProxy:
 
 
 def log(feature: DataProxy) -> DataProxy:
-    """Calculate the natural logarithm of the feature"""
+    """
+    @brief Calculate the natural logarithm of the feature
+
+    @param feature (DataProxy)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -51,7 +65,11 @@ def log(feature: DataProxy) -> DataProxy:
 
 
 def abs(feature: DataProxy) -> DataProxy:
-    """Calculate the absolute value of the feature"""
+    """
+    @brief Calculate the absolute value of the feature
+
+    @param feature (DataProxy)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -61,7 +79,11 @@ def abs(feature: DataProxy) -> DataProxy:
 
 
 def sign(feature: DataProxy) -> DataProxy:
-    """Calculate the sign of the feature"""
+    """
+    @brief Calculate the sign of the feature
+
+    @param feature (DataProxy)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -71,7 +93,14 @@ def sign(feature: DataProxy) -> DataProxy:
 
 
 def quesval(threshold: float, feature1: DataProxy, feature2: DataProxy | float | int, feature3: DataProxy | float | int) -> DataProxy:
-    """Return feature2 if threshold < feature1, otherwise feature3"""
+    """
+    @brief Return feature2 if threshold < feature1, otherwise feature3
+
+    @param threshold (float)
+    @param feature1 (DataProxy)
+    @param feature2 (DataProxy | float | int)
+    @param feature3 (DataProxy | float | int)
+    """
     df_merged = feature1.df
 
     if isinstance(feature2, DataProxy):
@@ -95,7 +124,14 @@ def quesval(threshold: float, feature1: DataProxy, feature2: DataProxy | float |
 
 
 def quesval2(threshold: DataProxy, feature1: DataProxy, feature2: DataProxy | float | int, feature3: DataProxy | float | int) -> DataProxy:
-    """Return feature2 if threshold < feature1, otherwise feature3 (DataProxy threshold version)"""
+    """
+    @brief Return feature2 if threshold < feature1, otherwise feature3 (DataProxy threshold version)
+
+    @param threshold (DataProxy)
+    @param feature1 (DataProxy)
+    @param feature2 (DataProxy | float | int)
+    @param feature3 (DataProxy | float | int)
+    """
     df_merged: pl.DataFrame = threshold.df.join(feature1.df, on=["datetime", "vt_symbol"], suffix="_cond")
 
     if isinstance(feature2, DataProxy):
@@ -119,7 +155,12 @@ def quesval2(threshold: DataProxy, feature1: DataProxy, feature2: DataProxy | fl
 
 
 def pow1(base: DataProxy, exponent: float) -> DataProxy:
-    """Safe power operation for DataProxy (handles negative base values)"""
+    """
+    @brief Safe power operation for DataProxy (handles negative base values)
+
+    @param base (DataProxy)
+    @param exponent (float)
+    """
     df: pl.DataFrame = base.df.with_columns(
         pl.when(pl.col("data") > 0)
         .then(pl.col("data").pow(exponent))
@@ -133,7 +174,8 @@ def pow1(base: DataProxy, exponent: float) -> DataProxy:
 
 
 def pow2(base: DataProxy, exponent: DataProxy) -> DataProxy:
-    """Power operation between two DataProxy objects (base^exponent)
+    """
+    @brief Power operation between two DataProxy objects (base^exponent)
 
     handle logic:
     - base > 0: calculate base^exponent
@@ -141,6 +183,9 @@ def pow2(base: DataProxy, exponent: DataProxy) -> DataProxy:
     - other cases (base = 0, exponent is NaN, negative base and non-integer exponent): return 0
 
     Note: use floor method to check integer rather than cast(Int64) method, because NaN cannot be converted to integer will report an error
+
+    @param base (DataProxy)
+    @param exponent (DataProxy)
     """
     base_renamed = base.df.rename({"data": "base_data"})
     exp_renamed = exponent.df.rename({"data": "exp_data"})

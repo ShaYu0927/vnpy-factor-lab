@@ -17,12 +17,16 @@ from .ga_population import Fitness
 
 def _label_frame(market: pl.DataFrame, config: EvolutionConfig, split: SessionSplit) -> pl.DataFrame:
     """
-    构造未来收益率标签，并确定训练集与留出集的分界日期。
+    @brief 构造未来收益率标签，并确定训练集与留出集的分界日期。
 
     收盘因子在 T 计算，按共享交易日历取 T+entry_offset 的收盘价入场，
     再经过 period 个交易日，以收盘价退出。
     某只股票缺少行情时，不会把它的下一条行情误当成下一个交易日。
     返回原始标签，包括无未来价格的行，用于记录样本损失。
+
+    @param market (pl.DataFrame)
+    @param config (EvolutionConfig)
+    @param split (SessionSplit)
     """
     required = {"datetime", "vt_symbol", "close", "volume"}
     missing = required - set(market.columns)
@@ -102,6 +106,12 @@ def _label_frame(market: pl.DataFrame, config: EvolutionConfig, split: SessionSp
 def _labels(
     market: pl.DataFrame, config: EvolutionConfig
 ) -> tuple[pl.DataFrame, object]:
+    """
+    @brief 按共享交易日历构建用于适应度评分的延迟入场收益标签。
+
+    @param market (pl.DataFrame)
+    @param config (EvolutionConfig)
+    """
     panel = MarketFrame(market)
     split = panel.split(TimeSplitConfig(config.train_fraction))
     return _label_frame(panel.frame, config, split).filter(
@@ -119,6 +129,13 @@ class FitnessEvaluator:
         *,
         split: SessionSplit | None = None,
     ) -> None:
+        """
+        @brief 准备候选评分所需的行情、日期边界和收益标签。
+
+        @param market (pl.DataFrame)
+        @param config (EvolutionConfig)
+        @param split (SessionSplit | None)
+        """
         panel = MarketFrame(market)
         self.market = panel.frame
         self.config = config
@@ -134,12 +151,22 @@ class FitnessEvaluator:
     on_score = None
 
     def score(self, tree: Node, *, holdout: bool = False) -> Fitness:
-        """Score a formula and forward its calculated values to the optional archive."""
+        """
+        @brief Score a formula and forward its calculated values to the optional archive.
+
+        @param tree (Node)
+        @param holdout (bool)
+        """
         if self.on_score is None:
             return self._score(tree, holdout=holdout)
         values = None
 
         def collect(frame):
+            """
+            @brief 汇总有效截面的得分及样本诊断信息。
+
+            @param frame (pl.DataFrame)
+            """
             nonlocal values
             values = frame.select("datetime", "vt_symbol", "fitness")
 
@@ -149,10 +176,14 @@ class FitnessEvaluator:
 
     def _score(self, tree: Node, *, holdout: bool, collect=None) -> Fitness:
         """
-        评价一个因子表达式。
+        @brief 评价一个因子表达式。
 
         训练阶段：使用平均 Rank IC 的绝对值评分，并确定因子方向。
         检验阶段：沿用训练阶段确定的方向，检查预测关系是否保持。
+
+        @param tree (Node)
+        @param holdout (bool)
+        @param collect (Callable[[pl.DataFrame], None] | None)
         """
         
         # 用表达式树的节点数量衡量复杂度，节点越多，评分惩罚越大。

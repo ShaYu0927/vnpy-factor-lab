@@ -23,11 +23,19 @@ from vnpy.config.config_runtime_config import load_runtime_config
 
 @pytest.fixture
 def application():
+    """
+    @brief 创建测试用应用运行时并在测试结束后关闭它。
+    """
     with ApplicationRuntime() as instance:
         yield instance
 
 
 def write_runtime(tmp_path: Path) -> tuple[Path, Path]:
+    """
+    @brief 写入遗传搜索和回放使用的测试配置与行情。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    """
     source = tmp_path / "market" / "SHSE_2026" / "dists_day_bar.parquet"
     source.parent.mkdir(parents=True)
     first = datetime(2026, 1, 1)
@@ -75,6 +83,14 @@ def write_runtime(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def individual(field, score, direction=1, outcome="scored"):
+    """
+    @brief 构造带指定训练得分的候选个体。
+
+    @param field (str)
+    @param score (float)
+    @param direction (int)
+    @param outcome (str)
+    """
     tree = FieldNode(field)
     return Individual(
         Candidate(tree, 2, 1, (field,)),
@@ -84,6 +100,9 @@ def individual(field, score, direction=1, outcome="scored"):
 
 
 def test_selection_keeps_training_direction_and_ignores_invalid_or_duplicate_candidates():
+    """
+    @brief 验证候选筛选保留训练方向并跳过无效及重复公式。
+    """
     fixed = (Alpha("price", "close"),)
     definitions, records = select_replay_alphas((
         individual("close", 1), individual("high", 0.99, outcome="insufficient_samples"),
@@ -104,6 +123,9 @@ def test_selection_keeps_training_direction_and_ignores_invalid_or_duplicate_can
 
 
 def test_diversity_filters_correlated_rankings_and_records_rejections():
+    """
+    @brief 验证按训练排名的相关性去重并记录拒绝原因。
+    """
     rows = []
     for day in range(4):
         for i, volume in enumerate([1, 4, 2, 3]):
@@ -123,12 +145,26 @@ def test_diversity_filters_correlated_rankings_and_records_rejections():
 
 @pytest.mark.parametrize("strategy", ["random_gp", "warm_start"])
 def test_application_runs_gp_search_only(tmp_path, monkeypatch, application, strategy):
+    """
+    @brief 验证仅启用遗传搜索时返回搜索结果。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    @param application (ApplicationRuntime)
+    @param strategy (str)
+    """
     config_path, _ = write_runtime(tmp_path)
     raw = json.loads(config_path.read_text(encoding="utf-8"))
     raw["genetic_search"]["evolution"]["strategy"] = strategy
     config_path.write_text(json.dumps(raw), encoding="utf-8")
 
     def unexpected_replay(*args, **kwargs):
+        """
+        @brief 在仅搜索分支意外启动回放时让测试失败。
+
+        @param args (Any) 可变位置参数。
+        @param kwargs (Any) 可变关键字参数。
+        """
         pytest.fail("GP search should not start replay")
 
     monkeypatch.setattr(application.replay, "run", unexpected_replay)
@@ -143,6 +179,12 @@ def test_application_runs_gp_search_only(tmp_path, monkeypatch, application, str
 
 
 def test_disabled_genetic_search_preserves_regular_replay(tmp_path, application):
+    """
+    @brief 验证禁用遗传搜索后仍可进行常规回放。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    @param application (ApplicationRuntime)
+    """
     config_path, _ = write_runtime(tmp_path)
     raw = json.loads(config_path.read_text(encoding="utf-8"))
     raw["genetic_search"]["enabled"] = False
@@ -156,7 +198,13 @@ def test_disabled_genetic_search_preserves_regular_replay(tmp_path, application)
 
 
 def test_search_to_model_and_reusable_pool(tmp_path, application, monkeypatch):
-    """Run real GP, the factor worker, model and historical strategy on one market snapshot."""
+    """
+    @brief Run real GP, the factor worker, model and historical strategy on one market snapshot.
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    @param application (ApplicationRuntime)
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     from vnpy.event.event_event import EventType
 
     path, _ = write_runtime(tmp_path)
@@ -175,6 +223,12 @@ def test_search_to_model_and_reusable_pool(tmp_path, application, monkeypatch):
     post = application.module_engine.post_event
 
     def capture(target, event):
+        """
+        @brief 捕获因子批次和模型预测事件并继续投递。
+
+        @param target (str)
+        @param event (EngineEvent)
+        """
         if event.event_type == EventType.FACTOR_BATCH_READY:
             factor_batches.append(event.get("factors"))
         if event.event_type == EventType.MODEL_PREDICTIONS_READY:
@@ -235,6 +289,11 @@ def test_search_to_model_and_reusable_pool(tmp_path, application, monkeypatch):
 
 
 def test_training_rejects_conflicting_sources_and_future_search(tmp_path):
+    """
+    @brief 验证训练拒绝冲突的因子来源及越过训练边界的搜索结果。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    """
     path, _ = write_runtime(tmp_path)
     raw = json.loads(path.read_text(encoding="utf-8"))
     raw["history_batch"] = {"enabled": True}
@@ -249,6 +308,12 @@ def test_training_rejects_conflicting_sources_and_future_search(tmp_path):
 
 
 def test_gp_archive_persists_values_and_reuses_market_cache(tmp_path, application):
+    """
+    @brief 验证遗传归档持久化因子值并复用行情缓存。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    @param application (ApplicationRuntime)
+    """
     import duckdb
 
     config_path, _ = write_runtime(tmp_path)
@@ -285,12 +350,24 @@ def test_gp_archive_persists_values_and_reuses_market_cache(tmp_path, applicatio
     {"enabled": True, "evolution": {"population_size": 2}},
 ])
 def test_invalid_genetic_replay_options_fail_before_reading_data(tmp_path, raw):
+    """
+    @brief 验证无效选项在开始读行情前被拒绝。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    @param raw (dict)
+    """
     with pytest.raises(ValueError):
         parse_genetic_replay_config(raw, tmp_path, TimeSplitConfig())
 
 
 @pytest.mark.parametrize("branch", ["history_batch", "parquet_import"])
 def test_genetic_replay_rejects_other_execution_modes(tmp_path, branch):
+    """
+    @brief 验证遗传回放拒绝不支持的执行模式。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    @param branch (str)
+    """
     config_path, _ = write_runtime(tmp_path)
     raw = json.loads(config_path.read_text(encoding="utf-8"))
     raw[branch] = {"enabled": True}

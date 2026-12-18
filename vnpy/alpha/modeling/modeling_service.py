@@ -44,6 +44,9 @@ class ModelTrainingRequest:
     model_parameters: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
+        """
+        @brief 规范化并检查模型训练请求中的参数。
+        """
         if not self.observations:
             raise ValueError("model training observations must not be empty")
         if not all(isinstance(item, FactorObservation) for item in self.observations):
@@ -61,7 +64,11 @@ class ModelTrainingService(ABC):
 
     @abstractmethod
     def train(self, request: ModelTrainingRequest | FrameTrainingRequest) -> Any:
-        """Train a model and return an implementation-specific result."""
+        """
+        @brief Train a model and return an implementation-specific result.
+
+        @param request (ModelTrainingRequest | FrameTrainingRequest)
+        """
         raise NotImplementedError
 
 
@@ -69,6 +76,11 @@ class DefaultModelTrainingService(ModelTrainingService):
     """Run the canonical alpha modeling workflow."""
 
     def train(self, request: ModelTrainingRequest | FrameTrainingRequest) -> Any:
+        """
+        @brief 执行请求指定的模型训练并返回训练产物。
+
+        @param request (ModelTrainingRequest | FrameTrainingRequest)
+        """
         if isinstance(request, FrameTrainingRequest):
             return train_frame_request(request)
         selector = None
@@ -94,6 +106,11 @@ class DefaultModelTrainingService(ModelTrainingService):
 
 
 def training_request_from_event(data: dict[str, Any]) -> ModelTrainingRequest:
+    """
+    @brief 从模型事件载荷组装训练请求。
+
+    @param data (dict[str, Any])
+    """
     observations = data.get("observations")
     feature_names = data.get("feature_names")
     if not isinstance(observations, (list, tuple)):
@@ -126,6 +143,11 @@ class FrameTrainingRequest:
 
 
 def frame_training_request_from_event(data: dict[str, Any]) -> FrameTrainingRequest:
+    """
+    @brief 从因子批次事件载荷读取表格及训练参数。
+
+    @param data (dict[str, Any])
+    """
     factors, market = data.get("factors"), data.get("market")
     features, config = data.get("feature_names"), data.get("config", {})
     if not isinstance(factors, pl.DataFrame) or not isinstance(market, pl.DataFrame):
@@ -142,7 +164,11 @@ def frame_training_request_from_event(data: dict[str, Any]) -> FrameTrainingRequ
 
 
 def train_frame_request(request: FrameTrainingRequest):
-    """根据训练请求构建模型工作流，并使用因子表和行情表执行。"""
+    """
+    @brief 根据训练请求构建模型工作流，并使用因子表和行情表执行。
+
+    @param request (FrameTrainingRequest)
+    """
 
     # 获取本次请求的完整配置。
     raw = request.config

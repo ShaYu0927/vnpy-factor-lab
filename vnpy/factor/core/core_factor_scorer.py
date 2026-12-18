@@ -32,6 +32,11 @@ class BaseFactor(ABC):
 
     @abstractmethod
     def calculate(self, bars: List[BarData]) -> FactorResult:
+        """
+        @brief 定义根据一只股票的历史行情计算单个因子的接口。
+
+        @param bars (List[BarData])
+        """
         pass
 
 
@@ -70,6 +75,8 @@ class FactorScorer:
     """
     def __init__(self, factors: List[BaseFactor], weights: Dict[str, float], min_score: float = 0.0, normalize_weight: bool = False,) -> None:
         """
+        @brief 配置参与评分的因子、权重及入选阈值。
+
         Parameters
 
         weights:
@@ -86,6 +93,11 @@ class FactorScorer:
 
         normalize_weight:
             是否把权重归一化到 100 分
+
+        @param factors (List[BaseFactor])
+        @param weights (Dict[str, float])
+        @param min_score (float)
+        @param normalize_weight (bool)
         """
 
         self.factors = factors
@@ -97,7 +109,7 @@ class FactorScorer:
 
     def _check_config(self) -> None:
         """
-        检查因子和权重配置
+        @brief 检查因子和权重配置
         """
         factor_names = {factor.name for factor in self.factors}
 
@@ -111,7 +123,10 @@ class FactorScorer:
 
     def score_one(self, vt_symbol: str, bars: List[BarData]) -> Optional[StockScoreResult]:
         """
-        计算单只股票的综合得分
+        @brief 计算单只股票的综合得分
+
+        @param vt_symbol (str)
+        @param bars (List[BarData])
         """
         total_score = 0.0
         details: Dict[str, FactorScoreDetail] = {}
@@ -155,13 +170,15 @@ class FactorScorer:
 
     def score_many(self, history_bars: Dict[str, List[BarData]]) -> pl.DataFrame:
         """
-        计算多只股票的综合得分，并返回 Polars DataFrame。
+        @brief 计算多只股票的综合得分，并返回 Polars DataFrame。
 
         返回字段至少包含：
         - vt_symbol
         - signal
 
         这样可以直接接到策略里的 get_signal()
+
+        @param history_bars (Dict[str, List[BarData]])
         """
 
         rows: list[dict] = []
@@ -199,7 +216,9 @@ class FactorScorer:
     @staticmethod
     def _clip_score(score: float) -> float:
         """
-        将因子分数限制在 0.0 ~ 1.0
+        @brief 将因子分数限制在 0.0 ~ 1.0
+
+        @param score (float)
         """
 
         if score < 0:

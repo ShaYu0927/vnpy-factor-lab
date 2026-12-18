@@ -7,7 +7,9 @@ import polars as pl
 
 
 def model_frames() -> tuple[pl.DataFrame, pl.DataFrame]:
-    """Deterministic synthetic smoke data; never evidence of market performance."""
+    """
+    @brief Deterministic synthetic smoke data; never evidence of market performance.
+    """
     rows, features = [], []
     rng = np.random.default_rng(42)
     prices = np.full(12, 20.0)

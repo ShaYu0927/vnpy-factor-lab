@@ -11,10 +11,14 @@ _REGISTRY = create_default_registry()
 
 
 def operator_contract(spec: OperatorSpec, arity: int) -> tuple:
-    """The current registry returns numeric values from every operator.
+    """
+    @brief The current registry returns numeric values from every operator.
 
     Windows are separate leaf values, never numeric expression replacements.
     Argument roles include the field-dependency requirements of EXPRESSION.
+
+    @param spec (OperatorSpec)
+    @param arity (int)
     """
     spec.validate_arity(arity)
     kinds = spec.argument_kinds or (ArgumentKind.EXPRESSION,) * arity
@@ -24,10 +28,13 @@ def operator_contract(spec: OperatorSpec, arity: int) -> tuple:
 
 
 def structure_signature(tree: Node) -> tuple:
-    """Retain ordered connections, leaf roles and operator argument contracts.
+    """
+    @brief Retain ordered connections, leaf roles and operator argument contracts.
 
     Field and constant leaves remain distinct; their names/values are ignored.
     This is deliberately stricter than matching only depth and node count.
+
+    @param tree (Node)
     """
     if isinstance(tree, OperatorNode):
         spec = _REGISTRY.get(tree.name)
@@ -43,7 +50,12 @@ def structure_signature(tree: Node) -> tuple:
 
 
 def point_replacements(node: Node, space: SearchSpace) -> tuple[Node, ...]:
-    """Enumerate changed values with the same node role and return contract."""
+    """
+    @brief Enumerate changed values with the same node role and return contract.
+
+    @param node (Node)
+    @param space (SearchSpace)
+    """
     if isinstance(node, FieldNode):
         return tuple(FieldNode(name) for name in space.fields if name != node.name)
     if isinstance(node, WindowNode):

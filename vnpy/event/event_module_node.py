@@ -14,6 +14,9 @@ _INTERPRETER_SHUTTING_DOWN = False
 
 
 def _mark_interpreter_shutting_down() -> None:
+    """
+    @brief 记录解释器进入关闭阶段。
+    """
     global _INTERPRETER_SHUTTING_DOWN
     _INTERPRETER_SHUTTING_DOWN = True
 
@@ -46,10 +49,17 @@ class ModuleNode:
 
     def __init__(self, name: str, context: ModuleContext, entry: ModuleEntry, queue_size: int = 10000,):
         """
+        @brief 配置模块工作线程、事件队列和生命周期状态。
+
         :param name: 模块名称
         :param context: 模块上下文
         :param entry: 模块入口函数
         :param queue_size: 模块事件队列大小
+
+        @param name (str)
+        @param context (ModuleContext)
+        @param entry (ModuleEntry)
+        @param queue_size (int)
         """
         self.name = name
         self.context = context
@@ -70,7 +80,7 @@ class ModuleNode:
 
     def start(self) -> bool:
         """
-        启动模块线程
+        @brief 启动模块线程
         """
         with self._lifecycle_lock:
             if self._closed or self._stopping:
@@ -89,9 +99,13 @@ class ModuleNode:
             return True
 
     def stop(self, *, timeout: float = 3.0, close: bool = False) -> bool:
-        """拒绝新事件，使排队请求失败；等待正在执行的事件，超时返回 False。
+        """
+        @brief 拒绝新事件，使排队请求失败；等待正在执行的事件，超时返回 False。
 
         close=True 用于注销，永久禁止本节点重新启动。
+
+        @param timeout (float)
+        @param close (bool)
         """
         with self._lifecycle_lock:
             self._closed = self._closed or close
@@ -120,7 +134,9 @@ class ModuleNode:
 
     def post_event(self, event: EngineEvent) -> bool:
         """
-        向当前模块自己的队列投递事件
+        @brief 向当前模块自己的队列投递事件
+
+        @param event (EngineEvent)
         """
         # 与 stop 的关闭入口、清队列动作互斥，避免检查通过后才入队。
         with self._lifecycle_lock:
@@ -136,20 +152,26 @@ class ModuleNode:
 
     def queue_size(self) -> int:
         """
-        获取当前模块队列里的事件数量
+        @brief 获取当前模块队列里的事件数量
         """
         return self._queue.qsize()
 
     def is_started(self) -> bool:
         """
-        判断模块是否已启动
+        @brief 判断模块是否已启动
         """
         return self._started
 
     def is_worker_thread(self) -> bool:
+        """
+        @brief 判断当前线程是否为模块的工作线程。
+        """
         return current_thread() is self._thread
 
     def _take_pending(self) -> list[EngineEvent]:
+        """
+        @brief 取出仍在模块队列中等待处理的事件。
+        """
         pending = []
         while True:
             try:
@@ -159,6 +181,12 @@ class ModuleNode:
 
     @staticmethod
     def _fail_reply(event: EngineEvent, error: Exception) -> None:
+        """
+        @brief 将模块关闭异常传给事件关联的回复对象。
+
+        @param event (EngineEvent)
+        @param error (Exception)
+        """
         reply = event.get("reply")
         if isinstance(reply, Future):
             try:
@@ -168,6 +196,11 @@ class ModuleNode:
                 pass
 
     def _reject_pending(self, events: list[EngineEvent]) -> None:
+        """
+        @brief 拒绝并通知模块关闭时尚未处理的请求。
+
+        @param events (list[EngineEvent])
+        """
         for event in events:
             try:
                 self._fail_reply(event, ModuleStoppedError(f"module {self.name!r} stopped before request execution"))
@@ -176,7 +209,7 @@ class ModuleNode:
 
     def _run(self) -> None:
         """
-        模块线程主循环
+        @brief 模块线程主循环
         """
         try:
             while not self._stop_event.is_set():

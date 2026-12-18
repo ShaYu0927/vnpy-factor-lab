@@ -22,13 +22,29 @@ class PointMutator:
     """Mutate one compatible node, preserving the parent's complete template."""
 
     def __init__(self, space: SearchSpace, random: Random) -> None:
+        """
+        @brief 根据搜索空间和随机数来源创建固定结构点变异的生成器。
+
+        @param space (SearchSpace)
+        @param random (Random)
+        """
         self.generator = ExpressionGenerator(space)
         self.generator.random = random
 
     def mutate(self, tree: Node) -> Node | None:
+        """
+        @brief 按固定结构约束对候选树执行一次点变异。
+
+        @param tree (Node)
+        """
         return self.generator.grow_from_template(tree)
 
     def iter_mutations(self, tree: Node) -> Iterator[Node]:
+        """
+        @brief 枚举与原树结构兼容的点变异结果。
+
+        @param tree (Node)
+        """
         return self.generator.iter_template_mutations(tree)
 
 
@@ -36,6 +52,12 @@ class Mutator:
     """随机修改表达树中的一个位置，结果由外层引擎验证"""
 
     def __init__(self, space: SearchSpace, random: Random) -> None:
+        """
+        @brief 初始化通用变异的表达式生成器和搜索限制。
+
+        @param space (SearchSpace)
+        @param random (Random)
+        """
         self.space = space
         self.random = random
 
@@ -47,6 +69,11 @@ class Mutator:
         self.specs = self.generator.specs
 
     def mutate(self, tree: Node) -> Node:
+        """
+        @brief 选择可修改的位置并生成变异后的表达式树。
+
+        @param tree (Node)
+        """
         # 收集整棵树的节点及其路径。
         sites = list(_nodes(tree))
 

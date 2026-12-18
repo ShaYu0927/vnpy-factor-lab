@@ -11,6 +11,12 @@ class Selector:
     """Select a parent with a bounded tournament from the current population."""
 
     def __init__(self, random: Random, tournament_size: int) -> None:
+        """
+        @brief 配置锦标赛选择的样本数和随机数来源。
+
+        @param random (Random)
+        @param tournament_size (int)
+        """
         if tournament_size < 1:
             raise ValueError("tournament_size must be positive")
         self.random = random
@@ -18,6 +24,12 @@ class Selector:
         self.review_priorities: dict[str, int] = {}
 
     def select(self, population: Population, *, exclude: Individual | None = None) -> Individual:
+        """
+        @brief 随机抽样举行锦标赛并选出适应度最高的亲本。
+
+        @param population (Population)
+        @param exclude (Individual | None)
+        """
         members = population.members
         if exclude is not None:
             members = tuple(item for item in members if item is not exclude)

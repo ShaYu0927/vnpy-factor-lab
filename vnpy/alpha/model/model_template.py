@@ -15,13 +15,27 @@ class BaseModel(Serializable, metaclass=ABCMeta):
 
     @abstractmethod
     def predict(self, *args: Any, **kwargs: Any) -> object:
-        """Make predictions with a fitted model."""
+        """
+        @brief Make predictions with a fitted model.
+
+        @param args (Any) 可变位置参数。
+        @param kwargs (Any) 可变关键字参数。
+        """
         raise NotImplementedError
 
     def __call__(self, *args: Any, **kwargs: Any) -> object:
+        """
+        @brief 通过调用模型对象执行预测。
+
+        @param args (Any) 可变位置参数。
+        @param kwargs (Any) 可变关键字参数。
+        """
         return self.predict(*args, **kwargs)
 
     def training_info(self) -> dict[str, Any]:
+        """
+        @brief 返回基础模型类型等训练元信息。
+        """
         return {"model_class": type(self).__name__}
 
 
@@ -31,20 +45,26 @@ class AlphaModel(BaseModel):
     @abstractmethod
     def fit(self, dataset: AlphaDataset, reweighter: Reweighter | None = None,) -> None:
         """
-        Fit the model with dataset
+        @brief Fit the model with dataset
+
+        @param dataset (AlphaDataset)
+        @param reweighter (Reweighter | None)
         """
         pass
 
     @abstractmethod
     def predict(self, dataset: AlphaDataset, segment: Segment) -> np.ndarray:
         """
-        Make predictions using the model
+        @brief Make predictions using the model
+
+        @param dataset (AlphaDataset)
+        @param segment (Segment)
         """
         pass
 
     def detail(self) -> Any:
         """
-        Output detailed information about the model
+        @brief Output detailed information about the model
         """
         return
 
@@ -53,4 +73,10 @@ class FineTunableAlphaModel(AlphaModel):
 
     @abstractmethod
     def finetune(self, dataset: AlphaDataset, reweighter: Reweighter | None = None,) -> None:
+        """
+        @brief 定义可在新数据上继续拟合的接口。
+
+        @param dataset (AlphaDataset)
+        @param reweighter (Reweighter | None)
+        """
         raise NotImplementedError

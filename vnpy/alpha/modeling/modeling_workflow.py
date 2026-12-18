@@ -62,6 +62,20 @@ class AlphaModelWorkflow:
         training_config: TrainingConfig | None = None,
         model_factory: Callable[[], AlphaModel] | None = None,
     ) -> None:
+        """
+        @brief 初始化训练工作流的模型、因子、收益口径和数据切分。
+
+        @param feature_names (Sequence[str])
+        @param horizon (int)
+        @param model (AlphaModel | None)
+        @param standardize (bool)
+        @param factor_selector (AlphaFactorSelector | None)
+        @param reweighter (Reweighter | None)
+        @param entry_offset (int)
+        @param splitter (ChronologicalSplitter | None)
+        @param training_config (TrainingConfig | None)
+        @param model_factory (Callable[[], AlphaModel] | None)
+        """
         if model is not None and model_factory is not None:
             raise ValueError("provide model or model_factory, not both")
         if training_config is not None:
@@ -84,7 +98,11 @@ class AlphaModelWorkflow:
         self.reweighter = reweighter
 
     def run(self, observations: Sequence[FactorObservation]) -> TrainingResult:
-        """将逐条因子观测转换成表，再交给统一的表格训练入口。"""
+        """
+        @brief 将逐条因子观测转换成表，再交给统一的表格训练入口。
+
+        @param observations (Sequence[FactorObservation])
+        """
         if not observations:
             raise ValueError("observations must not be empty")
         frame = pl.DataFrame(
@@ -104,15 +122,26 @@ class AlphaModelWorkflow:
         )
 
     def run_frames(self, factors: pl.DataFrame, market: pl.DataFrame, *, factor_train_end: str | None = None,) -> TrainingResult:
-        """使用因子表和行情表构建样本并训练模型。
+        """
+        @brief 使用因子表和行情表构建样本并训练模型。
 
         预处理和模型拟合使用训练集；验证集可用于早停，测试集不会用于拟合。
         调用方需要保证因子具有因果性，且筛选过程没有使用验证集或测试集反馈。
+
+        @param factors (pl.DataFrame)
+        @param market (pl.DataFrame)
+        @param factor_train_end (str | None)
         """
         return self.train_frames(factors, market, factor_train_end=factor_train_end)
 
     def train_frames(self, factors: pl.DataFrame, market: pl.DataFrame, *, factor_train_end: str | None = None) -> FittedTrainingResult:
-        """Prepare data and fit an independent model and preprocessor."""
+        """
+        @brief Prepare data and fit an independent model and preprocessor.
+
+        @param factors (pl.DataFrame)
+        @param market (pl.DataFrame)
+        @param factor_train_end (str | None)
+        """
         if (market["datetime"].n_unique() != market.select(pl.col("datetime").dt.date()).n_unique()):
             raise ValueError("model workflow requires one daily snapshot per date")
         sessions = market["datetime"].unique().sort().to_list()

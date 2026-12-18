@@ -29,7 +29,11 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
-    """Lazily import optional alpha components on first access."""
+    """
+    @brief Lazily import optional alpha components on first access.
+
+    @param name (str)
+    """
     if name == "Alpha":
         from .alpha_formula import Alpha
 

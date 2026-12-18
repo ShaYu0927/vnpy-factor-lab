@@ -9,7 +9,11 @@ POOL_NORMALIZATION = "daily cross-section centered unit L2 norm on fixed trainin
 
 
 def normalize_cross_section(values: np.ndarray) -> np.ndarray:
-    """Center one complete cross section and scale to unit L2 norm."""
+    """
+    @brief Center one complete cross section and scale to unit L2 norm.
+
+    @param values (np.ndarray)
+    """
     values = np.asarray(values, dtype=float)
     if values.ndim != 1 or values.size < 2 or not np.isfinite(values).all():
         raise ValueError("cross section must contain at least two finite values")

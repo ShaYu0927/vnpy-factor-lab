@@ -57,13 +57,13 @@ class VnpyAlphaCalculator:
         """
         @brief 筛选固定训练截面并生成归一化的目标收益向量。
 
-        @param market 用于因子计算和统计历史长度的行情表。
-        @param labels 标签表，包含 datetime、vt_symbol、exit_date 和 label。
-        @param train_end 训练结束边界，信号时间和标签退出日期都须早于该值。
-        @param warmup_bars 每个样本至少需要的历史行情条数。
-        @param min_assets 每个有效截面至少需要的股票数，最小为 2。
-        @param min_days 固定训练样本至少需要的有效截面数。
-        @param cache_size 最多缓存的归一化因子向量数。
+        @param market (pl.DataFrame) 用于因子计算和统计历史长度的行情表。
+        @param labels (pl.DataFrame) 标签表，包含 datetime、vt_symbol、exit_date 和 label。
+        @param train_end (date | datetime) 训练结束边界，信号时间和标签退出日期都须早于该值。
+        @param warmup_bars (int) 每个样本至少需要的历史行情条数。
+        @param min_assets (int) 每个有效截面至少需要的股票数，最小为 2。
+        @param min_days (int) 固定训练样本至少需要的有效截面数。
+        @param cache_size (int) 最多缓存的归一化因子向量数。
         @return None。
         @throws ValueError 参数或标签无效，或有效训练截面不足。
         """
@@ -114,7 +114,7 @@ class VnpyAlphaCalculator:
         """
         @brief 逐日对截面去均值并缩放至单位 L2 范数。
 
-        @param values 与固定训练样本逐行对齐的一维有限数值数组。
+        @param values (np.ndarray) 与固定训练样本逐行对齐的一维有限数值数组。
         @return 保持原样本顺序的只读归一化数组。
         @throws ValueError 数组形状不匹配、包含非有限值或存在常量截面。
         """
@@ -131,7 +131,7 @@ class VnpyAlphaCalculator:
         """
         @brief 计算候选因子，将结果对齐到固定训练样本，并按公式指纹缓存。
 
-        @param alpha 待计算的因子定义。
+        @param alpha (Alpha) 待计算的因子定义。
         @return 按训练样本顺序排列的只读归一化因子向量。
         @throws ValueError 公式回看长度超过统一预热长度，或结果无法归一化。
         """
@@ -157,7 +157,7 @@ class VnpyAlphaCalculator:
         """
         @brief 分日计算预测与目标的 IC 和 Rank IC，并汇总指标。
 
-        @param prediction 与固定训练目标逐行对齐的有限预测值，可为组合因子得分。
+        @param prediction (np.ndarray) 与固定训练目标逐行对齐的有限预测值，可为组合因子得分。
         @return PoolMetrics，包含相关性统计、平方误差总和除以训练日数后的值及样本规模。
         @throws ValueError 预测数组形状与目标不匹配或含非有限值。
         """

@@ -27,6 +27,12 @@ class IterationResult:
 
 
 def _write_json(path: Path, value: object) -> None:
+    """
+    @brief 将表达式生成记录写入 JSON 文件。
+
+    @param path (Path)
+    @param value (object)
+    """
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     temporary.replace(path)
@@ -36,7 +42,12 @@ def run_expression_iteration(
     config: ExpressionIterationConfig,
     on_batch: Callable[[GenerationBatch], None] | None = None,
 ) -> IterationResult:
-    """Persist every batch; never replace a previous run or update runtime alphas."""
+    """
+    @brief Persist every batch; never replace a previous run or update runtime alphas.
+
+    @param config (ExpressionIterationConfig)
+    @param on_batch (Callable[[GenerationBatch], None] | None)
+    """
     root = Path(config.output_root).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("expressions_%Y%m%dT%H%M%SZ_")

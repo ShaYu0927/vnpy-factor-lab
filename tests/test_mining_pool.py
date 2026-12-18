@@ -14,7 +14,9 @@ from vnpy.alpha.mining.mining_synergy import run_synergy
 
 
 def sample_frames():
-    """Noise is orthogonal to the return and dominates the first factor."""
+    """
+    @brief Noise is orthogonal to the return and dominates the first factor.
+    """
     signal = np.array([-3., -1., 1., 3.])
     noise = np.array([1., -1., -1., 1.]) * 10
     first = datetime(2026, 1, 1)
@@ -35,6 +37,13 @@ def sample_frames():
 
 
 def calculator(market=None, labels=None, **kwargs):
+    """
+    @brief 构造在固定训练样本上评价因子的计算器。
+
+    @param market (pl.DataFrame)
+    @param labels (pl.DataFrame)
+    @param kwargs (Any) 可变关键字参数。
+    """
     original_market, original_labels = sample_frames()
     return VnpyAlphaCalculator(
         original_market if market is None else market,
@@ -44,6 +53,9 @@ def calculator(market=None, labels=None, **kwargs):
 
 
 def test_highly_correlated_zero_ic_factor_improves_combination():
+    """
+    @brief 验证相关性高但单独 IC 为零的因子仍可能改善组合。
+    """
     calc = calculator()
     pool = SynergisticAlphaPool(calc, PoolConfig(capacity=2, ridge=1e-6))
     signal_noise, noise = Alpha("a", "open"), Alpha("b", "volume")
@@ -65,6 +77,9 @@ def test_highly_correlated_zero_ic_factor_improves_combination():
 
 
 def test_negative_predictor_gets_negative_weight_and_tied_rank_ic_is_correct():
+    """
+    @brief 验证负向预测因子可获负权重，并正确处理排名并列。
+    """
     calc = calculator()
     pool = SynergisticAlphaPool(calc)
     assert pool.try_add(Alpha("negative", "0 - high"))["accepted"]
@@ -76,6 +91,9 @@ def test_negative_predictor_gets_negative_weight_and_tied_rank_ic_is_correct():
 
 
 def test_invalid_constant_and_duplicate_candidates_do_not_mutate_pool():
+    """
+    @brief 验证无效、恒定或重复的候选不会改变池状态。
+    """
     calc = calculator()
     pool = SynergisticAlphaPool(calc)
     pool.try_add(Alpha("a", "open"))
@@ -95,6 +113,9 @@ def test_invalid_constant_and_duplicate_candidates_do_not_mutate_pool():
 
 
 def test_holdout_changes_and_cross_boundary_labels_do_not_change_pool():
+    """
+    @brief 验证留出数据和跨边界标签不影响组合筛选。
+    """
     market, labels = sample_frames()
     baseline = calculator(market, labels)
     changed_market = market.with_columns(
@@ -116,6 +137,9 @@ def test_holdout_changes_and_cross_boundary_labels_do_not_change_pool():
 
 
 def test_capacity_pruning_refits_retained_weights_and_rejects_stale_proposals():
+    """
+    @brief 验证容量剪枝会重新拟合保留项，并拒绝过期的提案。
+    """
     calc = calculator(cache_size=2)
     pool = SynergisticAlphaPool(calc, PoolConfig(capacity=1))
     pool.try_add(Alpha("a", "open"))
@@ -137,11 +161,22 @@ def test_capacity_pruning_refits_retained_weights_and_rejects_stale_proposals():
 @pytest.mark.parametrize("kwargs", [{"capacity": True}, {"ridge": 0}, {"ridge": float("nan")},
                                     {"min_improvement": -1}, {"min_improvement": True}])
 def test_pool_config_rejects_invalid_values(kwargs):
+    """
+    @brief 验证无效的协同池配置会被拒绝。
+
+    @param kwargs (dict) 可变关键字参数。
+    """
     with pytest.raises(ValueError):
         PoolConfig(**kwargs)
 
 
 def test_synergy_runner_uses_ga_and_exports_training_only_artifact(tmp_path, monkeypatch):
+    """
+    @brief 验证协同池研究调用遗传搜索并导出只依赖训练数据的结果。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     import vnpy.alpha.mining.mining_evolution as evolution_module
 
     market, _ = sample_frames()
@@ -155,6 +190,12 @@ def test_synergy_runner_uses_ga_and_exports_training_only_artifact(tmp_path, mon
     original_score = evolution_module.FitnessEvaluator.score
 
     def training_only(self, tree, *, holdout=False):
+        """
+        @brief 检查参与候选池评价的数据仅来自训练段。
+
+        @param tree (Node)
+        @param holdout (bool)
+        """
         assert not holdout, "holdout must not feed pool selection"
         return original_score(self, tree)
 

@@ -25,10 +25,10 @@ async def review_factor(
     """
     @brief 基于检索到的金融摘记评审因子，校验模型引用的来源。
 
-    @param formula 待评审的因子公式。
-    @param context 信号时点、收益标签或训练指标的说明。
-    @param knowledge 金融知识库实例。
-    @param complete 接收系统提示和用户提示的异步模型调用。
+    @param formula (str) 待评审的因子公式。
+    @param context (str) 信号时点、收益标签或训练指标的说明。
+    @param knowledge (FinancialKnowledgeBase) 金融知识库实例。
+    @param complete (Callable[[str, str], Awaitable[str]]) 接收系统提示和用户提示的异步模型调用。
     @return 结构化评审意见，未检索到资料时返回 None。
     @throws ValueError 模型返回内容或来源引用不符合要求。
     """

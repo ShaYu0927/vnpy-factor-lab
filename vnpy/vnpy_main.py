@@ -16,6 +16,11 @@ from vnpy.config.config_runtime_config import DEFAULT_RUNTIME_CONFIG, load_runti
 
 
 def main(config_path: str | Path = DEFAULT_RUNTIME_CONFIG) -> None:
+    """
+    @brief 解析命令行参数、加载配置并启动应用运行时。
+
+    @param config_path (str | Path)
+    """
     init_global_logger(
         app_name="quant",
         log_dir="logs",

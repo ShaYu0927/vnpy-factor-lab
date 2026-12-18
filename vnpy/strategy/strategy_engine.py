@@ -57,6 +57,15 @@ class StrategyEngine:
     """
 
     def __init__(self, post_event: PostEvent, source: str = "strategy", order_module: str = "order", trade_module: str | None = None, strategy_context: StrategyContext | None = None) -> None:
+        """
+        @brief 初始化策略实例、订阅及委托接口。
+
+        @param post_event (PostEvent)
+        @param source (str)
+        @param order_module (str)
+        @param trade_module (str | None)
+        @param strategy_context (StrategyContext | None)
+        """
         # 事件投递函数，由外部事件引擎传入。
         # StrategyEngine 本身不关心事件队列怎么实现，只负责调用这个回调。
         self.post_event = post_event
@@ -107,7 +116,7 @@ class StrategyEngine:
         auto_init: bool = True,
     ) -> StrategyTemplate:
         """
-        Add one strategy instance into StrategyEngine.
+        @brief Add one strategy instance into StrategyEngine.
 
         作用：
         1. 根据 strategy_class 创建具体策略对象。
@@ -123,6 +132,13 @@ class StrategyEngine:
         - factor_names: 策略依赖的因子列表: 为空表示关注全部 factor。
         - setting: 策略参数字典, 会传给具体策略。
         - auto_init: 添加策略后是否立即初始化。
+
+        @param strategy_name (str)
+        @param strategy_class (type[StrategyTemplate] | str)
+        @param symbols (Sequence[str] | None)
+        @param factor_names (Sequence[str] | None)
+        @param setting (dict[str, Any] | None)
+        @param auto_init (bool)
         """
         if not strategy_name:
             raise ValueError("strategy_name must not be empty")
@@ -163,13 +179,15 @@ class StrategyEngine:
 
     def remove_strategy(self, strategy_name: str) -> bool:
         """
-        Remove one strategy instance.
+        @brief Remove one strategy instance.
 
         删除策略时要做完整清理：
         1. 如果策略正在运行，先 stop。
         2. 删除 symbol 订阅关系。
         3. 删除 factor 订阅关系。
         4. 从 strategies 中移除实例。
+
+        @param strategy_name (str)
         """
         strategy = self.strategies.get(strategy_name)
         if strategy is None:
@@ -183,7 +201,7 @@ class StrategyEngine:
 
     def init_strategy(self, strategy_name: str) -> bool:
         """
-        Initialize strategy.
+        @brief Initialize strategy.
 
         只做初始化，不代表策略开始交易。
 
@@ -195,6 +213,8 @@ class StrategyEngine:
 
         调用具体策略的：
             strategy.on_init(context)
+
+        @param strategy_name (str)
         """
         strategy = self.strategies.get(strategy_name)
         if strategy is None:
@@ -209,10 +229,12 @@ class StrategyEngine:
 
     def start_strategy(self, strategy_name: str) -> bool:
         """
-        Start strategy trading.
+        @brief Start strategy trading.
 
         策略只有 start 之后才会进入 active_strategies，
         也只有 active strategy 才会收到 BAR / FACTOR / SIGNAL 分发。
+
+        @param strategy_name (str)
         """
         strategy = self.strategies.get(strategy_name)
         if strategy is None:
@@ -232,10 +254,12 @@ class StrategyEngine:
 
     def stop_strategy(self, strategy_name: str) -> bool:
         """
-        Stop strategy trading.
+        @brief Stop strategy trading.
 
         stop 后策略仍然保留在 self.strategies 中，
         但是不再接收 active 事件分发。
+
+        @param strategy_name (str)
         """
         strategy = self.strategies.get(strategy_name)
         if strategy is None:
@@ -251,7 +275,7 @@ class StrategyEngine:
 
     def start_all(self) -> None:
         """
-        Start all registered strategies.
+        @brief Start all registered strategies.
         """
         # list(self.strategies) 是为了避免遍历过程中 dict 被修改导致异常。
         for strategy_name in list(self.strategies):
@@ -259,7 +283,7 @@ class StrategyEngine:
 
     def stop_all(self) -> None:
         """
-        Stop all active strategies.
+        @brief Stop all active strategies.
         """
         # 只停止 active_strategies，避免重复调用未启动策略。
         for strategy_name in list(self.active_strategies):
@@ -267,7 +291,7 @@ class StrategyEngine:
 
     def on_event(self, event: EngineEvent) -> None:
         """
-        Main event entrance of StrategyEngine.
+        @brief Main event entrance of StrategyEngine.
 
         外部 EventEngine 收到事件后，可以统一调用 StrategyEngine.on_event(event)。
         StrategyEngine 根据 event_type 再分发到对应处理函数。
@@ -277,6 +301,8 @@ class StrategyEngine:
         - FACTOR：因子结果事件。
         - TRADE_SIGNAL：交易信号事件。
         - ORDER：订单回报 / 订单事件。
+
+        @param event (EngineEvent)
         """
         # 每次处理新事件前，清空上次的策略输出。
         self.latest_outputs = []
@@ -302,13 +328,16 @@ class StrategyEngine:
 
     def on_bar(self, bar: Any, symbol: str | None = None) -> None:
         """
-        Handle BAR event.
+        @brief Handle BAR event.
 
         分发规则：
         1. 从 event.symbol 或 bar.symbol 获取 symbol。
         2. 找到订阅该 symbol 的 active 策略。
         3. 调用 strategy.on_bar(context, bar)。
         4. 收集并发布策略输出。
+
+        @param bar (Any)
+        @param symbol (str | None)
         """
         # symbol 优先使用外部传入值；没有时从 bar 对象中读取。
         event_symbol = symbol or getattr(bar, "symbol", None)
@@ -318,7 +347,7 @@ class StrategyEngine:
 
     def on_factor(self, sample: Any, factor_result: Any = None, symbol: str | None = None,) -> None:
         """
-        Handle FACTOR event.
+        @brief Handle FACTOR event.
 
         这是因子层和策略层衔接的核心函数
 
@@ -340,6 +369,10 @@ class StrategyEngine:
         注意：
         如果 FactorEngine 是“单因子一个事件”，则 required.issubset(factor_names)
         可能导致多因子策略无法触发。多因子策略更适合一次发送完整因子快照。
+
+        @param sample (Any)
+        @param factor_result (Any)
+        @param symbol (str | None)
         """
         event_symbol = symbol or getattr(sample, "symbol", None)
         factor_names = self._get_factor_names(factor_result)
@@ -349,7 +382,7 @@ class StrategyEngine:
 
     def on_signal(self, signal: Any, symbol: str | None = None) -> None:
         """
-        Handle TRADE_SIGNAL event.
+        @brief Handle TRADE_SIGNAL event.
 
         这个入口用于策略之间、模块之间传递信号。
         例如：
@@ -357,6 +390,9 @@ class StrategyEngine:
         - 另一个策略订阅同一 symbol 后继续加工信号。
 
         当前分发只按 symbol 不按 factor
+
+        @param signal (Any)
+        @param symbol (str | None)
         """
         event_symbol = symbol or getattr(signal, "symbol", None)
 
@@ -365,7 +401,7 @@ class StrategyEngine:
 
     def on_order(self, order: Any, symbol: str | None = None) -> None:
         """
-        Handle ORDER event.
+        @brief Handle ORDER event.
 
         订单事件通常来自订单模块或交易接口回报。
         这里按 symbol 分发给相关策略，让策略更新内部状态。
@@ -374,6 +410,9 @@ class StrategyEngine:
         当前用 _iter_by_symbol()，不是 _iter_active_by_symbol()。
         也就是说，即使策略 stop 了，只要还注册在引擎中，也可能收到订单回报。
         这样做有一个好处：停止策略后仍然可以同步订单状态。
+
+        @param order (Any)
+        @param symbol (str | None)
         """
         # 不同订单对象可能字段名不同，所以依次尝试：
         # 1. 外部传入 symbol。
@@ -386,7 +425,7 @@ class StrategyEngine:
 
     def _publish_outputs(self, outputs: list[StrategyOutput] | None) -> None:
         """
-        Publish strategy outputs.
+        @brief Publish strategy outputs.
 
         策略 on_bar/on_factor/on_signal/on_order 可以返回
         - StrategySignal:交易观点 / 信号
@@ -399,6 +438,8 @@ class StrategyEngine:
         如果同一个事件触发多个策略输出，后面的输出可能覆盖前面的输出。
         如果你想保留所有策略输出，可以改成：
             self.latest_outputs.extend(outputs)
+
+        @param outputs (list[StrategyOutput] | None)
         """
         if not outputs:
             return
@@ -436,7 +477,7 @@ class StrategyEngine:
         reason: str = "",
     ) -> bool:
         """
-        Create and post one order request.
+        @brief Create and post one order request.
 
         作用：
         1. 检查策略是否处于 active 状态。
@@ -447,6 +488,13 @@ class StrategyEngine:
         返回：
         - True:订单事件投递成功。
         - False:策略未启动 / 风控拒绝 / 事件投递失败。
+
+        @param strategy_name (str)
+        @param symbol (str)
+        @param direction (str)
+        @param price (float)
+        @param volume (int)
+        @param reason (str)
         """
         # 未启动的策略不允许下单。
         if strategy_name not in self.active_strategies:
@@ -475,11 +523,13 @@ class StrategyEngine:
 
     def _iter_active_by_symbol(self, symbol: str | None) -> Iterable[StrategyTemplate]:
         """
-        Iterate active strategies subscribed to symbol.
+        @brief Iterate active strategies subscribed to symbol.
 
         只返回同时满足：
         1. 订阅了该 symbol,或订阅了 "*"。
         2. strategy_name 在 active_strategies 中。
+
+        @param symbol (str | None)
         """
         for strategy in self._iter_by_symbol(symbol):
             if strategy.strategy_name in self.active_strategies:
@@ -487,7 +537,7 @@ class StrategyEngine:
 
     def _iter_active_by_factor(self, symbol: str | None, factor_names: set[str],) -> Iterable[StrategyTemplate]:
         """
-        Iterate active strategies matched by symbol and factor names.
+        @brief Iterate active strategies matched by symbol and factor names.
 
         这是 FACTOR 事件分发的核心过滤函数
 
@@ -507,6 +557,9 @@ class StrategyEngine:
             factor_names = {"momentum_20", "volatility_20", "volume_ratio"}
 
         那么策略 A 会被触发。
+
+        @param symbol (str | None)
+        @param factor_names (set[str])
         """
         # 获取订阅该 symbol 的策略集合。
         symbol_names = self._get_strategy_names_by_symbol(symbol)
@@ -537,10 +590,12 @@ class StrategyEngine:
 
     def _iter_by_symbol(self, symbol: str | None) -> Iterable[StrategyTemplate]:
         """
-        Iterate all strategies subscribed to symbol.
+        @brief Iterate all strategies subscribed to symbol.
 
         不检查策略是否 active。
         适合 ORDER 回报这类需要同步状态的事件。
+
+        @param symbol (str | None)
         """
         for strategy_name in self._get_strategy_names_by_symbol(symbol):
             strategy = self.strategies.get(strategy_name)
@@ -549,11 +604,13 @@ class StrategyEngine:
 
     def _get_strategy_names_by_symbol(self, symbol: str | None) -> set[str]:
         """
-        Get strategy names subscribed to symbol.
+        @brief Get strategy names subscribed to symbol.
 
         规则：
         - symbol 为空：返回全部策略。
         - symbol 非空：返回订阅该 symbol 的策略 + 订阅 "*" 的策略
+
+        @param symbol (str | None)
         """
         if not symbol:
             return set(self.strategies)
@@ -564,9 +621,12 @@ class StrategyEngine:
 
     def _bind_symbols(self, strategy_name: str, symbols: Sequence[str]) -> None:
         """
-        Bind strategy to symbols.
+        @brief Bind strategy to symbols.
 
         symbols 为空时，表示该策略订阅全部股票，用 "*" 保存
+
+        @param strategy_name (str)
+        @param symbols (Sequence[str])
         """
         if not symbols:
             self.symbol_strategy_map["*"].add(strategy_name)
@@ -577,9 +637,11 @@ class StrategyEngine:
 
     def _unbind_symbols(self, strategy_name: str) -> None:
         """
-        Remove strategy from all symbol bindings.
+        @brief Remove strategy from all symbol bindings.
 
         删除策略时调用，避免 symbol_strategy_map 中残留无效策略名
+
+        @param strategy_name (str)
         """
         empty_symbols = []
 
@@ -594,9 +656,12 @@ class StrategyEngine:
 
     def _bind_factors(self, strategy_name: str, factor_names: Sequence[str]) -> None:
         """
-        Bind strategy to factor names.
+        @brief Bind strategy to factor names.
 
         factor_names 为空时，表示该策略订阅全部因子，用 "*" 保存。
+
+        @param strategy_name (str)
+        @param factor_names (Sequence[str])
         """
         if not factor_names:
             self.factor_strategy_map["*"].add(strategy_name)
@@ -607,9 +672,11 @@ class StrategyEngine:
 
     def _unbind_factors(self, strategy_name: str) -> None:
         """
-        Remove strategy from all factor bindings.
+        @brief Remove strategy from all factor bindings.
 
         删除策略时调用，避免 factor_strategy_map 中残留无效策略名.
+
+        @param strategy_name (str)
         """
         empty_factors = []
 
@@ -625,7 +692,7 @@ class StrategyEngine:
     @staticmethod
     def _get_factor_names(factor_result: Any) -> set[str]:
         """
-        Extract factor names from factor_result.
+        @brief Extract factor names from factor_result.
 
         当前假设 factor_result.values 是一个列表，列表元素具有 factor_name 字段。
 
@@ -641,6 +708,8 @@ class StrategyEngine:
         如果后续 factor_result.values 改成 dict,可以改成:
             if isinstance(values, dict):
                 return set(values.keys())
+
+        @param factor_result (Any)
         """
         values = getattr(factor_result, "values", None)
         if not values:
@@ -654,7 +723,7 @@ class StrategyEngine:
 
     def _resolve_strategy_class(self, strategy_class: type[StrategyTemplate] | str,) -> type[StrategyTemplate]:
         """
-        Resolve strategy class.
+        @brief Resolve strategy class.
 
         支持两种输入：
         1. 直接传类对象：
@@ -664,6 +733,8 @@ class StrategyEngine:
             "vnpy.strategy.tail_close.TailCloseStrategy"
 
         字符串方式适合配置化加载策略。
+
+        @param strategy_class (type[StrategyTemplate] | str)
         """
         if isinstance(strategy_class, str):
             module_name, class_name = strategy_class.rsplit(".", 1)

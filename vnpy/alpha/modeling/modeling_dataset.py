@@ -20,6 +20,14 @@ class FrameDataset:
         self, train: pl.DataFrame, valid: pl.DataFrame, test: pl.DataFrame,
         feature_names: Sequence[str] | None = None,
     ) -> None:
+        """
+        @brief 保存训练、验证及测试表和特征列顺序。
+
+        @param train (pl.DataFrame)
+        @param valid (pl.DataFrame)
+        @param test (pl.DataFrame)
+        @param feature_names (Sequence[str] | None)
+        """
         self.feature_names = tuple(feature_names) if feature_names is not None else None
         self.frames: dict[Segment, pl.DataFrame] = {
             segment: frame.sort(["datetime", "vt_symbol"])
@@ -31,9 +39,19 @@ class FrameDataset:
         }
 
     def fetch_learn(self, segment: Segment) -> pl.DataFrame:
+        """
+        @brief 返回指定分段的学习数据。
+
+        @param segment (Segment)
+        """
         return self.frames[segment]
 
     def fetch_infer(self, segment: Segment) -> pl.DataFrame:
+        """
+        @brief 返回指定分段的推理数据。
+
+        @param segment (Segment)
+        """
         return self.frames[segment]
 
 
@@ -54,6 +72,13 @@ class ForwardReturnDatasetBuilder:
         horizon: int = 5,
         entry_offset: int = 1,
     ) -> None:
+        """
+        @brief 配置未来收益的入场延迟、持有长度及输入列。
+
+        @param feature_names (Sequence[str])
+        @param horizon (int)
+        @param entry_offset (int)
+        """
         if isinstance(horizon, bool) or not isinstance(horizon, int) or horizon <= 0:
             raise ValueError("horizon must be greater than zero")
         if not feature_names:
@@ -83,6 +108,11 @@ class ForwardReturnDatasetBuilder:
 
     # 根据因子观测数据构造模型训练 DataFrame
     def build(self, observations: Sequence[FactorObservation]) -> pl.DataFrame:
+        """
+        @brief 从逐条因子观测构建带收益标签的样本表。
+
+        @param observations (Sequence[FactorObservation])
+        """
         rows = [
             {
                 "datetime": datetime.combine(item.trade_date, datetime.min.time()),
@@ -102,7 +132,12 @@ class ForwardReturnDatasetBuilder:
     def build_frames(
         self, features: pl.DataFrame, prices: pl.DataFrame
     ) -> pl.DataFrame:
-        """Reuse existing factors; retain label endpoints for boundary purging."""
+        """
+        @brief Reuse existing factors; retain label endpoints for boundary purging.
+
+        @param features (pl.DataFrame)
+        @param prices (pl.DataFrame)
+        """
         market = MarketFrame(prices)
         factors = FactorFrame(
             features.select("datetime", "vt_symbol", *self.feature_names)
@@ -131,6 +166,13 @@ class ChronologicalSplitter:
     """Split complete dates and purge boundary labels that look into the future."""
 
     def __init__(self, train_ratio: float = 0.6, valid_ratio: float = 0.2, purge_horizon: int = 0,) -> None:
+        """
+        @brief 配置按交易日划分数据段使用的比例和隔离长度。
+
+        @param train_ratio (float)
+        @param valid_ratio (float)
+        @param purge_horizon (int)
+        """
         import math
 
         if (
@@ -152,7 +194,11 @@ class ChronologicalSplitter:
         self.purge_horizon = purge_horizon
 
     def boundaries(self, count: int) -> tuple[int, int]:
-        """First validation and test indices on the complete calendar."""
+        """
+        @brief First validation and test indices on the complete calendar.
+
+        @param count (int)
+        """
         if count < 3:
             raise ValueError("not enough labeled dates to split train/valid/test data")
         train_end = max(1, int(count * self.train_ratio))
@@ -160,6 +206,12 @@ class ChronologicalSplitter:
         return train_end, valid_end
 
     def split(self, frame: pl.DataFrame, *, sessions: Sequence | None = None) -> DatasetSplit:
+        """
+        @brief 按日期分段并剔除标签跨越相邻边界的样本。
+
+        @param frame (pl.DataFrame)
+        @param sessions (Sequence | None)
+        """
         # 获取所有交易日期，并按时间排序
         dates = (
             sorted(set(sessions))

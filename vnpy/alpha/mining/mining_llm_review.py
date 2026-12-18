@@ -20,8 +20,8 @@ def build_population_reviewer(config_path: Path, options: EvolutionConfig):
     """
     @brief 创建本轮搜索使用的种群评审回调。
 
-    @param config_path 独立的 LLM 配置文件。
-    @param options 提供训练收益标签的入场延迟和持有期。
+    @param config_path (Path) 独立的 LLM 配置文件。
+    @param options (EvolutionConfig) 提供训练收益标签的入场延迟和持有期。
     @return 接收种群并返回评审记录的回调。
     """
     config = load_llm_config(config_path)
@@ -34,7 +34,7 @@ def build_population_reviewer(config_path: Path, options: EvolutionConfig):
         """
         @brief 异步评审单个候选，并按公式指纹缓存结果。
 
-        @param item 已计算训练适应度的候选。
+        @param item (Individual) 已计算训练适应度的候选。
         @return 因子指纹和评审结果，无法评审时结果为 None。
         """
         candidate, fitness = item.candidate, item.fitness
@@ -57,7 +57,7 @@ def build_population_reviewer(config_path: Path, options: EvolutionConfig):
         """
         @brief 并发评审当代训练分最高的三个候选。
 
-        @param population 已评分的当代种群。
+        @param population (Population) 已评分的当代种群。
         @return 以因子指纹为键的评审记录。
         """
         results = await asyncio.gather(
@@ -69,7 +69,7 @@ def build_population_reviewer(config_path: Path, options: EvolutionConfig):
         """
         @brief 让同步演化循环在代际边界等待异步评审批次。
 
-        @param population 已评分的当代种群。
+        @param population (Population) 已评分的当代种群。
         @return 以因子指纹为键的评审记录。
         """
         return asyncio.run(review_batch(population))

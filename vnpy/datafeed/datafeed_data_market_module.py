@@ -21,6 +21,11 @@ _REGISTRATION_LOCK = RLock()
 
 
 def _market_table_title(snapshot) -> str:
+    """
+    @brief 生成用于行情快照调试输出的表格标题。
+
+    @param snapshot (MarketSnapshot)
+    """
     frame = snapshot.frame
     return (
         f"全局行情表 | symbols={frame['vt_symbol'].n_unique():,} | "
@@ -32,6 +37,11 @@ def _market_table_title(snapshot) -> str:
 
 class MarketDataModule(BaseModule):
     def handle(self, event: EngineEvent) -> None:
+        """
+        @brief 处理共享行情的加载、刷新和清空事件。
+
+        @param event (EngineEvent)
+        """
         if event.event_type not in (EventType.MARKET_LOAD_REQUEST, EventType.MARKET_CLEAR_REQUEST):
             return
         reply: Future = event.get("reply")
@@ -74,7 +84,11 @@ market_module_entry = make_module_entry(MarketDataModule)
 
 
 def register_market_module(engine: ModuleEngine) -> MarketDataStore:
-    """注册一次；同一个引擎中的后续研究轮次复用模块及行情。"""
+    """
+    @brief 注册一次；同一个引擎中的后续研究轮次复用模块及行情。
+
+    @param engine (ModuleEngine)
+    """
     with _REGISTRATION_LOCK:
         if not engine.module_exists(MARKET_MODULE):
             if not engine.register_module(MARKET_MODULE, market_module_entry, queue_size=32):
@@ -87,7 +101,11 @@ def register_market_module(engine: ModuleEngine) -> MarketDataStore:
 
 
 def get_market_store(engine: ModuleEngine) -> MarketDataStore:
-    """其他模块通过引擎定位行情服务，无需从某一轮运行函数取行情。"""
+    """
+    @brief 其他模块通过引擎定位行情服务，无需从某一轮运行函数取行情。
+
+    @param engine (ModuleEngine)
+    """
     context = engine.get_context(MARKET_MODULE)
     store = context.get_object("market_store") if context is not None else None
     if not isinstance(store, MarketDataStore):
@@ -96,6 +114,14 @@ def get_market_store(engine: ModuleEngine) -> MarketDataStore:
 
 
 def _request(engine: ModuleEngine, event_type: EventType, *, timeout: float = DEFAULT_REQUEST_TIMEOUT, **data):
+    """
+    @brief 向行情模块发出请求并等待处理结果。
+
+    @param engine (ModuleEngine)
+    @param event_type (EventType)
+    @param timeout (float)
+    @param data (Any) 附加到行情请求事件的关键字字段。
+    """
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not isfinite(timeout) or timeout <= 0:
         raise ValueError("market request timeout must be a positive finite number")
     node = engine.get_module(MARKET_MODULE)
@@ -121,21 +147,39 @@ def _request(engine: ModuleEngine, event_type: EventType, *, timeout: float = DE
 
 
 def load_market_snapshot(engine: ModuleEngine, config: ParquetConfig, *, reload: bool = False, timeout: float = DEFAULT_REQUEST_TIMEOUT,) -> MarketLoadResult:
-    """向行情模块投递加载请求 timeout 限制等待回复时间，不中断已开始的 I/O。"""
+    """
+    @brief 向行情模块投递加载请求 timeout 限制等待回复时间，不中断已开始的 I/O。
+
+    @param engine (ModuleEngine)
+    @param config (ParquetConfig)
+    @param reload (bool)
+    @param timeout (float)
+    """
     return _request(engine, EventType.MARKET_LOAD_REQUEST,request=MarketDataRequest.from_config(config), reload=reload, timeout=timeout)
 
 
 def clear_market_data(engine: ModuleEngine, *, timeout: float = DEFAULT_REQUEST_TIMEOUT) -> None:
-    """显式清空行情，保留模块供下一次加载"""
+    """
+    @brief 显式清空行情，保留模块供下一次加载
+
+    @param engine (ModuleEngine)
+    @param timeout (float)
+    """
     _request(engine, EventType.MARKET_CLEAR_REQUEST, timeout=timeout)
 
 
 def print_market_table(engine: ModuleEngine, *, output_path: str | Path | None = None,
                        max_rows: int | None = None, page_size: int = 100) -> int:
-    """分页打印全局行情表，max_rows=None 输出全部行；文件始终完整导出 TSV。
+    """
+    @brief 分页打印全局行情表，max_rows=None 输出全部行；文件始终完整导出 TSV。
 
     保留本次快照引用，刷新或清空不会让打印过程切换到另一版行情。
     终端返回实际展示行数，文件导出返回总行数；所有列保持完整。
+
+    @param engine (ModuleEngine)
+    @param output_path (str | Path | None)
+    @param max_rows (int | None)
+    @param page_size (int)
     """
     snapshot = get_market_store(engine).snapshot()
     frame = snapshot.frame
@@ -152,7 +196,11 @@ def print_market_table(engine: ModuleEngine, *, output_path: str | Path | None =
 
 
 def unregister_market_module(engine: ModuleEngine) -> None:
-    """使排队请求失败，停止后清空并注销；停止超时则保留上下文供重试。"""
+    """
+    @brief 使排队请求失败，停止后清空并注销；停止超时则保留上下文供重试。
+
+    @param engine (ModuleEngine)
+    """
     with _REGISTRATION_LOCK:
         node = engine.get_module(MARKET_MODULE)
         if node is None:

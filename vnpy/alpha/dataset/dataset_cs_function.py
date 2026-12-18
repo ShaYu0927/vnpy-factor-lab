@@ -8,7 +8,11 @@ from .dataset_utility import DataProxy
 
 
 def cs_rank(feature: DataProxy) -> DataProxy:
-    """Perform cross-sectional ranking"""
+    """
+    @brief Perform cross-sectional ranking
+
+    @param feature (DataProxy)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -18,7 +22,11 @@ def cs_rank(feature: DataProxy) -> DataProxy:
 
 
 def cs_mean(feature: DataProxy) -> DataProxy:
-    """Calculate cross-sectional mean"""
+    """
+    @brief Calculate cross-sectional mean
+
+    @param feature (DataProxy)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -28,7 +36,11 @@ def cs_mean(feature: DataProxy) -> DataProxy:
 
 
 def cs_std(feature: DataProxy) -> DataProxy:
-    """Calculate cross-sectional standard deviation"""
+    """
+    @brief Calculate cross-sectional standard deviation
+
+    @param feature (DataProxy)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -38,7 +50,11 @@ def cs_std(feature: DataProxy) -> DataProxy:
 
 
 def cs_sum(feature: DataProxy) -> DataProxy:
-    """Calculate cross-sectional sum"""
+    """
+    @brief Calculate cross-sectional sum
+
+    @param feature (DataProxy)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -48,7 +64,11 @@ def cs_sum(feature: DataProxy) -> DataProxy:
 
 
 def cs_scale(feature: DataProxy) -> DataProxy:
-    """Scale the feature by the sum of absolute values in the cross section"""
+    """
+    @brief Scale the feature by the sum of absolute values in the cross section
+
+    @param feature (DataProxy)
+    """
     abs_feature = abs(feature)
     sum_abs = cs_sum(abs_feature)
 

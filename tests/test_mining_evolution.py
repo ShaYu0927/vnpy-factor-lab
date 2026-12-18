@@ -21,6 +21,9 @@ from vnpy.alpha.mining.mining_schema import Candidate
 
 
 def market_frame() -> pl.DataFrame:
+    """
+    @brief 构造用于适应度评分和留出段验证的行情。
+    """
     first = datetime(2026, 1, 1)
     rows = []
     for day in range(28):
@@ -39,7 +42,12 @@ def market_frame() -> pl.DataFrame:
 
 
 def ranked_market(rates: tuple[float, ...], *, reverse_holdout: bool = False) -> pl.DataFrame:
-    """Keep factor ranks fixed while controlling next-session return ranks."""
+    """
+    @brief Keep factor ranks fixed while controlling next-session return ranks.
+
+    @param rates (tuple[float, ...])
+    @param reverse_holdout (bool)
+    """
     first = datetime(2026, 1, 1)
     closes = [100.0] * len(rates)
     rows = []
@@ -57,6 +65,9 @@ def ranked_market(rates: tuple[float, ...], *, reverse_holdout: bool = False) ->
 
 
 def test_labels_follow_shared_sessions_and_training_boundary() -> None:
+    """
+    @brief 验证收益标签遵循共享交易日历及训练边界。
+    """
     frame = market_frame()
     options = EvolutionConfig(population_size=8, elite_size=2, min_assets=3, min_days=4)
     labels, split = _labels(frame, options)
@@ -78,6 +89,9 @@ def test_labels_follow_shared_sessions_and_training_boundary() -> None:
 
 
 def test_holdout_price_change_does_not_change_training_fitness() -> None:
+    """
+    @brief 验证修改留出段价格不会改变训练适应度。
+    """
     frame = market_frame()
     options = EvolutionConfig(population_size=8, elite_size=2, min_assets=3, min_days=4)
     baseline = FitnessEvaluator(frame, options)
@@ -92,6 +106,9 @@ def test_holdout_price_change_does_not_change_training_fitness() -> None:
 
 
 def test_population_selector_and_tree_edits_have_separate_contracts() -> None:
+    """
+    @brief 验证种群、亲本选择和树编辑各自遵守约束。
+    """
     trees = (FieldNode("close"), FieldNode("open"), FieldNode("volume"))
     members = tuple(
         Individual(Candidate(tree, 1, 1, (tree.name,)), Fitness(score, None, 0, 0), "random")
@@ -113,6 +130,9 @@ def test_population_selector_and_tree_edits_have_separate_contracts() -> None:
 
 
 def test_fitness_exposes_stability_and_penalizes_equivalent_complex_tree() -> None:
+    """
+    @brief 验证评分包含稳定性，并惩罚等效但更复杂的表达式树。
+    """
     options = EvolutionConfig(population_size=8, elite_size=2, min_assets=3, min_days=4)
     evaluator = FitnessEvaluator(market_frame(), options)
     simple = evaluator.score(FieldNode("close"))
@@ -126,6 +146,9 @@ def test_fitness_exposes_stability_and_penalizes_equivalent_complex_tree() -> No
 
 
 def test_rank_ic_sign_and_holdout_direction_are_fixed_by_training() -> None:
+    """
+    @brief 验证训练段决定 Rank IC 方向且留出段沿用该方向。
+    """
     options = EvolutionConfig(population_size=8, elite_size=2, min_assets=3, min_days=2)
     tree = FieldNode("volume")
     positive = FitnessEvaluator(ranked_market((0.01, 0.02, 0.03), reverse_holdout=True), options)
@@ -146,6 +169,9 @@ def test_rank_ic_sign_and_holdout_direction_are_fixed_by_training() -> None:
 
 
 def test_rank_ic_uses_average_ranks_for_ties() -> None:
+    """
+    @brief 验证排名相同时 Rank IC 使用平均名次。
+    """
     options = EvolutionConfig(population_size=8, elite_size=2, min_assets=3, min_days=2)
     frame = ranked_market((0.01, 0.02, 0.02)).with_columns(
         pl.when(pl.col("vt_symbol") == "S2").then(101).otherwise(pl.col("volume")).alias("volume")
@@ -156,6 +182,9 @@ def test_rank_ic_uses_average_ranks_for_ties() -> None:
 
 
 def test_fitness_distinguishes_zero_ic_missing_samples_and_calculation_error() -> None:
+    """
+    @brief 验证适应度区分零相关、样本缺失和计算错误。
+    """
     options = EvolutionConfig(population_size=8, elite_size=2, min_assets=4, min_days=2)
     evaluator = FitnessEvaluator(ranked_market((0.02, 0.04, 0.01, 0.03)), options)
     low = evaluator.score(FieldNode("volume"))
@@ -174,6 +203,9 @@ def test_fitness_distinguishes_zero_ic_missing_samples_and_calculation_error() -
 
 
 def test_labels_reject_duplicate_market_keys() -> None:
+    """
+    @brief 验证标签构建拒绝重复行情键。
+    """
     frame = market_frame()
     options = EvolutionConfig(population_size=8, elite_size=2, min_assets=3, min_days=4)
     with pytest.raises(ValueError, match="duplicate"):
@@ -181,6 +213,9 @@ def test_labels_reject_duplicate_market_keys() -> None:
 
 
 def test_genetic_search_produces_unique_scored_offspring() -> None:
+    """
+    @brief 验证遗传搜索产生已评分且不重复的后代。
+    """
     space = SearchSpace(fields=("close", "open", "volume"), windows=(1, 3))
     options = EvolutionConfig(population_size=8, generations=3, elite_size=2,
                               tournament_size=3, min_assets=3, min_days=4)
@@ -198,6 +233,9 @@ def test_genetic_search_produces_unique_scored_offspring() -> None:
 
 
 def test_configured_alphas_seed_first_generation_and_random_candidates_fill_it() -> None:
+    """
+    @brief 验证用配置公式初始化首代并用随机候选补足。
+    """
     space = SearchSpace(fields=("close", "open", "volume"), windows=(1, 3))
     options = EvolutionConfig(population_size=8, generations=2, elite_size=2,
                               min_assets=3, min_days=4)
@@ -231,6 +269,9 @@ def test_configured_alphas_seed_first_generation_and_random_candidates_fill_it()
 
 
 def test_seed_admission_respects_population_capacity() -> None:
+    """
+    @brief 验证接纳的首代种子数量遵守种群容量。
+    """
     space = SearchSpace(fields=("close", "open", "volume"))
     options = EvolutionConfig(population_size=2, generations=1, elite_size=1,
                               tournament_size=2, min_assets=3, min_days=4)
@@ -245,5 +286,8 @@ def test_seed_admission_respects_population_capacity() -> None:
 
 
 def test_invalid_evolution_size_is_rejected() -> None:
+    """
+    @brief 验证非法的遗传种群规模会被拒绝。
+    """
     with pytest.raises(ValueError, match="elite_size"):
         EvolutionConfig(population_size=10, elite_size=10)

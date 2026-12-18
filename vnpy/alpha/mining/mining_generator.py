@@ -34,6 +34,12 @@ class ExpressionGenerator:
     """
 
     def __init__(self, space: SearchSpace, seed: int = 42) -> None:
+        """
+        @brief 初始化搜索空间、随机数状态和候选去重记录。
+
+        @param space (SearchSpace)
+        @param seed (int)
+        """
         if isinstance(seed, bool) or not isinstance(seed, int):
             raise ValueError("seed must be an integer")
         self.space = space
@@ -47,11 +53,15 @@ class ExpressionGenerator:
 
     def _grow(self, depth: int, budget: int, require_field: bool) -> Node:
         """
-        递归生成表达树或子树。
+        @brief 递归生成表达树或子树。
 
         depth: 这一棵子树允许的最大深度。
         budget: 这一棵子树允许使用的最大节点数。
         require_field: 是否要求生成结果包含行情字段。
+
+        @param depth (int)
+        @param budget (int)
+        @param require_field (bool)
         """
 
          # 算子自己占一个节点，每个参数至少占一个节点。
@@ -89,11 +99,17 @@ class ExpressionGenerator:
         return OperatorNode(spec.name, tuple(children))
 
     def grow_tree(self) -> Node:
-        """按配置生成完整候选树，尚未进行分析和编译检查。"""
+        """
+        @brief 按配置生成完整候选树，尚未进行分析和编译检查。
+        """
         return self._grow(self.space.max_depth, self.space.max_nodes, require_field=True)
 
     def validate_tree(self, tree: Node):
-        """Apply search budgets, field/type checks and actual compiler checks."""
+        """
+        @brief Apply search budgets, field/type checks and actual compiler checks.
+
+        @param tree (Node)
+        """
         if tree.depth > self.space.max_depth:
             raise ValueError(f"depth {tree.depth} exceeds max_depth {self.space.max_depth}")
         nodes = list(tree.walk())
@@ -114,17 +130,24 @@ class ExpressionGenerator:
 
     def grow_subtree(self, *, depth: int, budget: int, require_field: bool) -> Node:
         """
-        按照调用方给出的限制生成子树。
+        @brief 按照调用方给出的限制生成子树。
 
         后续实现变异时，可以用新子树替换原表达树的一部分
+
+        @param depth (int)
+        @param budget (int)
+        @param require_field (bool)
         """
         return self._grow(depth, budget, require_field)
 
     def grow_from_template(self, tree: Node) -> Node | None:
-        """Change one mutable site without growing or deleting any subtree.
+        """
+        @brief Change one mutable site without growing or deleting any subtree.
 
         Validation and compilation belong to the accepting engine. Return None
         when the configured template has no mutable positions.
+
+        @param tree (Node)
         """
         from .ga.ga_tree import _replace
 
@@ -135,7 +158,11 @@ class ExpressionGenerator:
         return _replace(tree, path, self.random.choice(choices))
 
     def iter_template_mutations(self, tree: Node) -> Iterator[Node]:
-        """Sample each one-site edit at most once, weighting available sites equally."""
+        """
+        @brief Sample each one-site edit at most once, weighting available sites equally.
+
+        @param tree (Node)
+        """
         from .ga.ga_tree import _replace
 
         sites = self._template_mutation_sites(tree)
@@ -148,6 +175,11 @@ class ExpressionGenerator:
             yield _replace(tree, path, replacement)
 
     def _template_mutation_sites(self, tree: Node) -> list[tuple[tuple[int, ...], list[Node]]]:
+        """
+        @brief 找出表达式模板中可执行替换的节点位置。
+
+        @param tree (Node)
+        """
         from .ga.ga_structure import point_replacements
         from .ga.ga_tree import _nodes
 
@@ -156,13 +188,16 @@ class ExpressionGenerator:
 
     def generate_batch(self, count: int, max_attempts: int) -> GenerationBatch:
         """
-        生成一批候选。
+        @brief 生成一批候选。
 
         count: 希望获得的候选数量。
         max_attempts: 允许的最大尝试次数。
 
         达到尝试上限仍未凑满时，返回已有候选，
         并通过 complete=False 表示该批次未完成。
+
+        @param count (int)
+        @param max_attempts (int)
         """
         positive_int("count", count)
         positive_int("max_attempts", max_attempts)
@@ -201,7 +236,11 @@ class ExpressionGenerator:
 
 
 def iterate_expressions(config: ExpressionIterationConfig) -> Iterator[GenerationBatch]:
-    """连续生成多批候选，每次 yield 一批"""
+    """
+    @brief 连续生成多批候选，每次 yield 一批
+
+    @param config (ExpressionIterationConfig)
+    """
     generator = ExpressionGenerator(config.search_space, config.seed)
     for _ in range(config.batches):
         batch = generator.generate_batch(config.batch_size, config.max_attempts_per_batch)

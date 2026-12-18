@@ -39,6 +39,11 @@ class FrozenPool:
 
     @classmethod
     def from_dict(cls, payload: dict) -> FrozenPool:
+        """
+        @brief 加载并核验冻结因子池的排名配置。
+
+        @param payload (dict)
+        """
         if not isinstance(payload, dict) or payload.get("schema_version") != 1:
             raise ValueError("expected a schema_version=1 synergistic pool")
         if payload.get("mode") != "ga_candidate_pool_selection":
@@ -80,11 +85,16 @@ class RankingResult:
 def rank_market(
     market: pl.DataFrame, pool: FrozenPool, *, as_of: date | None = None,
 ) -> RankingResult:
-    """Use only observed history through one exact signal date; never refit.
+    """
+    @brief Use only observed history through one exact signal date; never refit.
 
     All factors use the same eligible cross section for centering and L2 scaling.
     Negative weights retain their training meaning. Missing current bars are not
     carried forward. Ranking scores are relative signals, not predicted returns.
+
+    @param market (pl.DataFrame)
+    @param pool (FrozenPool)
+    @param as_of (date | None)
     """
     market = MarketFrame(market).frame
     required = {"open", "high", "low", "close", "volume"}
@@ -184,7 +194,15 @@ def run_ranking(
     config_path: str | Path, pool_path: str | Path, *, as_of: date | None = None,
     top: int = 50, output_root: str | Path | None = None,
 ) -> Path:
-    """Read configured history and export full ranking, top N and exclusions."""
+    """
+    @brief Read configured history and export full ranking, top N and exclusions.
+
+    @param config_path (str | Path)
+    @param pool_path (str | Path)
+    @param as_of (date | None)
+    @param top (int)
+    @param output_root (str | Path | None)
+    """
     positive_int("top", top)
     runtime = load_runtime_config(config_path)
     setting = runtime.parquet
@@ -227,6 +245,9 @@ def run_ranking(
 
 
 def main() -> None:
+    """
+    @brief 解析排名参数并运行指定交易日的股票打分。
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default=str(DEFAULT_RUNTIME_CONFIG))
     parser.add_argument("--pool", required=True, help="Explicit path to a frozen pool.json")

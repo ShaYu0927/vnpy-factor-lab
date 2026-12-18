@@ -17,6 +17,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_project_imports_resolve_to_existing_modules() -> None:
+    """
+    @brief 验证项目内部导入均能定位已有模块。
+    """
     invalid = []
     for source_root in (PROJECT_ROOT / "vnpy", PROJECT_ROOT / "tests"):
         for directory, folders, filenames in os.walk(source_root):
@@ -52,14 +55,32 @@ def test_project_imports_resolve_to_existing_modules() -> None:
 
 
 def test_alpha_lab_and_backtesting_use_migrated_trading_records(tmp_path: Path) -> None:
+    """
+    @brief 验证 Alpha 实验室和回测引擎使用迁移后的交易记录类型。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    """
     class Strategy(AlphaStrategy):
         def on_init(self) -> None:
+            """
+            @brief 提供测试策略的初始化回调。
+            """
             pass
 
         def on_bars(self, bars: dict[str, BarData]) -> None:
+            """
+            @brief 提供测试策略的行情回调。
+
+            @param bars (dict[str, BarData])
+            """
             pass
 
         def on_trade(self, trade) -> None:
+            """
+            @brief 提供测试策略的成交回调。
+
+            @param trade (TradeData)
+            """
             pass
 
     lab = AlphaLab(str(tmp_path))

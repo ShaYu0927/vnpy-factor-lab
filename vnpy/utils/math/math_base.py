@@ -13,7 +13,11 @@ class MathBase:
 
     @staticmethod
     def is_valid(value: float | int | None) -> bool:
-        """Return whether a value can be converted to a finite float."""
+        """
+        @brief Return whether a value can be converted to a finite float.
+
+        @param value (float | int | None)
+        """
         if value is None:
             return False
 
@@ -24,12 +28,21 @@ class MathBase:
 
     @classmethod
     def clean(cls, values: Iterable[float | int | None]) -> list[float]:
-        """Discard None, NaN, and infinite values."""
+        """
+        @brief Discard None, NaN, and infinite values.
+
+        @param values (Iterable[float | int | None])
+        """
         return [float(value) for value in values if cls.is_valid(value)]
 
     @classmethod
     def tail(cls, values: list[float | int | None], count: int) -> list[float]:
-        """Return valid values from the last count input positions."""
+        """
+        @brief Return valid values from the last count input positions.
+
+        @param values (list[float | int | None])
+        @param count (int)
+        """
         if count <= 0:
             return []
 
@@ -37,7 +50,13 @@ class MathBase:
 
     @classmethod
     def safe_div(cls, numerator: float | int | None, denominator: float | int | None, default: float = 0.0,) -> float:
-        """Divide finite values, returning default for a near-zero denominator."""
+        """
+        @brief Divide finite values, returning default for a near-zero denominator.
+
+        @param numerator (float | int | None)
+        @param denominator (float | int | None)
+        @param default (float)
+        """
         if not cls.is_valid(numerator) or not cls.is_valid(denominator):
             return default
 
@@ -49,12 +68,23 @@ class MathBase:
 
     @staticmethod
     def clip(value: float, min_value: float, max_value: float) -> float:
-        """Constrain a value to the inclusive interval."""
+        """
+        @brief Constrain a value to the inclusive interval.
+
+        @param value (float)
+        @param min_value (float)
+        @param max_value (float)
+        """
         return max(min_value, min(value, max_value))
 
     @classmethod
     def clean_pairs(cls, x_values: list[float | int | None], y_values: list[float | int | None],) -> list[tuple[float, float]]:
-        """Discard pairs with an invalid member."""
+        """
+        @brief Discard pairs with an invalid member.
+
+        @param x_values (list[float | int | None])
+        @param y_values (list[float | int | None])
+        """
         pairs: list[tuple[float, float]] = []
 
         for x, y in zip(x_values, y_values):

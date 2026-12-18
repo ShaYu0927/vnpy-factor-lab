@@ -16,6 +16,12 @@ from vnpy.event.event_engine import ModuleEngine
 
 
 def test_print_market_table_outputs_every_row_and_column(tmp_path, monkeypatch):
+    """
+    @brief 验证调试输出包含行情快照的全部行和列。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     market = pl.DataFrame({
         'datetime': [datetime(2026, 1, 1) + timedelta(days=i) for i in range(12)],
         'vt_symbol': ['SHSE.600000'] * 12,
@@ -64,6 +70,9 @@ def test_print_market_table_outputs_every_row_and_column(tmp_path, monkeypatch):
 
 
 def test_print_market_table_requires_an_existing_snapshot():
+    """
+    @brief 验证未加载快照时无法打印行情表。
+    """
     engine = ModuleEngine()
     with pytest.raises(RuntimeError, match='not registered'):
         print_global_market(engine)

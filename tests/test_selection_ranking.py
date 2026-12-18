@@ -12,6 +12,9 @@ from vnpy.alpha.selection.selection_ranking import FrozenPool, NORMALIZATION, ra
 
 
 def pool_payload():
+    """
+    @brief 生成用于股票打分测试的冻结因子池配置。
+    """
     return {
         "schema_version": 1, "mode": "ga_candidate_pool_selection", "inference_ready": False,
         "sample": {"normalization": NORMALIZATION, "warmup_bars": 2,
@@ -22,6 +25,9 @@ def pool_payload():
 
 
 def market_frame():
+    """
+    @brief 构造覆盖不同股票和交易日的样本行情。
+    """
     rows = []
     symbols = ["SHSE.600001", "SHSE.600002", "SHSE.688001", "SZSE.000001", "SZSE.300001", "SHSE.510300"]
     for day in range(6):
@@ -36,6 +42,9 @@ def market_frame():
 
 
 def test_signed_pool_scores_match_manual_common_cross_section_and_contributions():
+    """
+    @brief 验证带符号的组合评分及分项贡献与手工计算一致。
+    """
     frame = market_frame()
     payload = pool_payload()
     before = deepcopy(payload)
@@ -60,6 +69,9 @@ def test_signed_pool_scores_match_manual_common_cross_section_and_contributions(
 
 
 def test_requested_date_ignores_future_values_and_future_symbols():
+    """
+    @brief 验证指定日期的股票排名不会读取未来数据或股票。
+    """
     frame = market_frame()
     pool = FrozenPool.from_dict(pool_payload())
     baseline = rank_market(frame, pool, as_of=date(2026, 1, 5))
@@ -76,6 +88,9 @@ def test_requested_date_ignores_future_values_and_future_symbols():
 
 
 def test_missing_bars_zero_volume_warmup_and_invalid_factors_are_reported():
+    """
+    @brief 验证缺失行情、零成交量、预热不足及无效因子均有对应记录。
+    """
     frame = market_frame().filter(~(
         (pl.col("datetime") == datetime(2026, 1, 6)) & (pl.col("vt_symbol") == "SHSE.600001")
     )).with_columns(
@@ -105,6 +120,9 @@ def test_missing_bars_zero_volume_warmup_and_invalid_factors_are_reported():
 
 
 def test_ties_are_deterministic_and_date_columns_are_supported():
+    """
+    @brief 验证排名并列时结果可复现，并支持日期类型字段。
+    """
     frame = market_frame().with_columns(pl.col("datetime").dt.date())
     payload = pool_payload()
     payload["alphas"] = [{"name": "ties", "formula": "volume", "weight": 1}]
@@ -114,6 +132,9 @@ def test_ties_are_deterministic_and_date_columns_are_supported():
 
 
 def test_training_dates_missing_dates_and_constant_factors_fail_explicitly():
+    """
+    @brief 验证训练期排名、缺失日期和常量因子有明确错误。
+    """
     frame = market_frame()
     pool = FrozenPool.from_dict(pool_payload())
     with pytest.raises(ValueError, match="training boundary"):
@@ -134,6 +155,11 @@ def test_training_dates_missing_dates_and_constant_factors_fail_explicitly():
     lambda p: p.update(alphas=[]),
 ])
 def test_incompatible_pool_is_rejected(change):
+    """
+    @brief 验证不兼容的冻结因子池会被拒绝。
+
+    @param change (Callable[[dict], None])
+    """
     payload = pool_payload()
     change(payload)
     with pytest.raises(ValueError):
@@ -141,6 +167,11 @@ def test_incompatible_pool_is_rejected(change):
 
 
 def test_cli_workflow_exports_reproducible_full_ranking_and_top_n(tmp_path):
+    """
+    @brief 验证命令行导出可复现的完整排名和前 N 名。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    """
     frame = market_frame()
     source = tmp_path / "market" / "SHSE_2026" / "dists_day_bar.parquet"
     source.parent.mkdir(parents=True)

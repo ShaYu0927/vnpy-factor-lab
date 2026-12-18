@@ -21,7 +21,14 @@ class AlphaStrategy(metaclass=ABCMeta):
         vt_symbols: list[str],
         setting: dict
     ) -> None:
-        """Constructor"""
+        """
+        @brief Constructor
+
+        @param strategy_engine (BacktestingEngine)
+        @param strategy_name (str)
+        @param vt_symbols (list[str])
+        @param setting (dict)
+        """
         self.strategy_engine: BacktestingEngine = strategy_engine
         self.strategy_name: str = strategy_name
         self.vt_symbols: list[str] = vt_symbols
@@ -41,21 +48,35 @@ class AlphaStrategy(metaclass=ABCMeta):
 
     @abstractmethod
     def on_init(self) -> None:
-        """Initialization callback"""
+        """
+        @brief Initialization callback
+        """
         pass
 
     @abstractmethod
     def on_bars(self, bars: dict[str, BarData]) -> None:
-        """Bar slice callback"""
+        """
+        @brief Bar slice callback
+
+        @param bars (dict[str, BarData])
+        """
         pass
 
     @abstractmethod
     def on_trade(self, trade: TradeData) -> None:
-        """Trade callback"""
+        """
+        @brief Trade callback
+
+        @param trade (TradeData)
+        """
         pass
 
     def update_trade(self, trade: TradeData) -> None:
-        """Update trade data"""
+        """
+        @brief Update trade data
+
+        @param trade (TradeData)
+        """
         if trade.direction == Direction.LONG:
             self.pos_data[trade.vt_symbol] += trade.volume
         else:
@@ -64,30 +85,60 @@ class AlphaStrategy(metaclass=ABCMeta):
         self.on_trade(trade)
 
     def update_order(self, order: OrderData) -> None:
-        """Update order data"""
+        """
+        @brief Update order data
+
+        @param order (OrderData)
+        """
         self.orders[order.vt_orderid] = order
 
         if not order.is_active() and order.vt_orderid in self.active_orderids:
             self.active_orderids.remove(order.vt_orderid)
 
     def get_signal(self) -> pl.DataFrame:
-        """Get current signal"""
+        """
+        @brief Get current signal
+        """
         return self.strategy_engine.get_signal()
 
     def buy(self, vt_symbol: str, price: float, volume: float) -> list[str]:
-        """Buy to open position"""
+        """
+        @brief Buy to open position
+
+        @param vt_symbol (str)
+        @param price (float)
+        @param volume (float)
+        """
         return self.send_order(vt_symbol, Direction.LONG, Offset.OPEN, price, volume)
 
     def sell(self, vt_symbol: str, price: float, volume: float) -> list[str]:
-        """Sell to close position"""
+        """
+        @brief Sell to close position
+
+        @param vt_symbol (str)
+        @param price (float)
+        @param volume (float)
+        """
         return self.send_order(vt_symbol, Direction.SHORT, Offset.CLOSE, price, volume)
 
     def short(self, vt_symbol: str, price: float, volume: float) -> list[str]:
-        """Sell to open position"""
+        """
+        @brief Sell to open position
+
+        @param vt_symbol (str)
+        @param price (float)
+        @param volume (float)
+        """
         return self.send_order(vt_symbol, Direction.SHORT, Offset.OPEN, price, volume)
 
     def cover(self, vt_symbol: str, price: float, volume: float) -> list[str]:
-        """Buy to close position"""
+        """
+        @brief Buy to close position
+
+        @param vt_symbol (str)
+        @param price (float)
+        @param volume (float)
+        """
         return self.send_order(vt_symbol, Direction.LONG, Offset.CLOSE, price, volume)
 
     def send_order(
@@ -98,7 +149,15 @@ class AlphaStrategy(metaclass=ABCMeta):
         price: float,
         volume: float
     ) -> list[str]:
-        """Send order"""
+        """
+        @brief Send order
+
+        @param vt_symbol (str)
+        @param direction (Direction)
+        @param offset (Offset)
+        @param price (float)
+        @param volume (float)
+        """
         vt_orderids: list = self.strategy_engine.send_order(
             self, vt_symbol, direction, offset, price, volume
         )
@@ -109,28 +168,52 @@ class AlphaStrategy(metaclass=ABCMeta):
         return vt_orderids
 
     def cancel_order(self, vt_orderid: str) -> None:
-        """Cancel order"""
+        """
+        @brief Cancel order
+
+        @param vt_orderid (str)
+        """
         self.strategy_engine.cancel_order(self, vt_orderid)
 
     def cancel_all(self) -> None:
-        """Cancel all active orders"""
+        """
+        @brief Cancel all active orders
+        """
         for vt_orderid in list(self.active_orderids):
             self.cancel_order(vt_orderid)
 
     def get_pos(self, vt_symbol: str) -> float:
-        """Query current position"""
+        """
+        @brief Query current position
+
+        @param vt_symbol (str)
+        """
         return self.pos_data[vt_symbol]
 
     def get_target(self, vt_symbol: str) -> float:
-        """Query target position"""
+        """
+        @brief Query target position
+
+        @param vt_symbol (str)
+        """
         return self.target_data[vt_symbol]
 
     def set_target(self, vt_symbol: str, target: float) -> None:
-        """Set target position"""
+        """
+        @brief Set target position
+
+        @param vt_symbol (str)
+        @param target (float)
+        """
         self.target_data[vt_symbol] = target
 
     def execute_trading(self, bars: dict[str, BarData], price_add: float) -> None:
-        """Execute position adjustment based on targets"""
+        """
+        @brief Execute position adjustment based on targets
+
+        @param bars (dict[str, BarData])
+        @param price_add (float)
+        """
         self.cancel_all()
 
         # Only send orders for contracts with current bar data
@@ -184,21 +267,33 @@ class AlphaStrategy(metaclass=ABCMeta):
                     self.short(vt_symbol, order_price, short_volume)
 
     def write_log(self, msg: str) -> None:
-        """Write log message"""
+        """
+        @brief Write log message
+
+        @param msg (str)
+        """
         self.strategy_engine.write_log(msg, self)
 
     def get_cash_available(self) -> float:
-        """Get available cash"""
+        """
+        @brief Get available cash
+        """
         return self.strategy_engine.get_cash_available()
 
     def get_holding_value(self) -> float:
-        """Get holding market value"""
+        """
+        @brief Get holding market value
+        """
         return self.strategy_engine.get_holding_value()
 
     def get_portfolio_value(self) -> float:
-        """Get total portfolio value"""
+        """
+        @brief Get total portfolio value
+        """
         return self.get_cash_available() + self.get_holding_value()
 
     def get_cash(self) -> float:
-        """Legacy compatibility method"""
+        """
+        @brief Legacy compatibility method
+        """
         return self.get_cash_available()

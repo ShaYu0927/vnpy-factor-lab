@@ -55,13 +55,14 @@ def search(
     """
     @brief 加载行情并按交易日切分，在训练段运行遗传因子搜索。
 
-    @param runtime 提供行情范围、时间切分与种子公式的运行配置。
-    @param options 控制演化策略、种群规模与适应度评分的配置。
-    @param search_space 可选的表达式搜索空间，传入 None 时使用运行配置中的搜索空间。
-    @param evaluate_holdout 是否在留出段对训练排名靠前的候选评分。
-    @param on_generation 可选的进度回调，接收演化引擎给出的代数或事件序号、新增个体列表和摘要。
-    @param pool_config 可选的协同因子池配置，传入时逐代将新增候选提交给因子池。
-    @param retain_training_market 是否在结果中附带训练行情表。
+    @param runtime (RuntimeConfig) 提供行情范围、时间切分与种子公式的运行配置。
+    @param options (EvolutionConfig) 控制演化策略、种群规模与适应度评分的配置。
+    @param search_space (SearchSpace | None) 可选的表达式搜索空间，传入 None 时使用运行配置中的搜索空间。
+    @param evaluate_holdout (bool) 是否在留出段对训练排名靠前的候选评分。
+    @param on_generation (Callable[[int, list[Individual], dict], None] | None) 可选的进度回调，接收演化引擎给出的代数或事件序号、新增个体列表和摘要。
+    @param pool_config (PoolConfig | None) 可选的协同因子池配置，传入时逐代将新增候选提交给因子池。
+    @param retain_training_market (bool) 是否在结果中附带训练行情表。
+    @param module_engine (ModuleEngine | None)
     @return EvolutionResult，包含时间切分、候选、种子诊断及按参数启用的附加结果。
     """
     if options.train_fraction != runtime.time_split.train_fraction:
@@ -103,6 +104,14 @@ def search(
         evaluator = FitnessEvaluator(market.frame, options, split=split)
         if archive is not None:
             def record_score(tree, segment, fitness, values):
+                """
+                @brief 向本轮归档记录候选评分及其计算结果。
+
+                @param tree (Node)
+                @param segment (str)
+                @param fitness (Fitness)
+                @param values (pl.DataFrame | None)
+                """
                 archive.record_score(tree_fingerprint(tree), tree.to_formula(), segment, asdict(fitness), values)
 
             evaluator.on_score = record_score
@@ -133,9 +142,9 @@ def search(
             """
             @brief 将新增候选提交给已启用的协同池，并向调用方转发演化进度。
 
-            @param generation 演化引擎给出的代数或事件序号。
-            @param created 本次回调报告的新增个体列表。
-            @param summary 演化摘要，启用协同池时转发的摘要会附带池状态。
+            @param generation (int) 演化引擎给出的代数或事件序号。
+            @param created (list[Individual]) 本次回调报告的新增个体列表。
+            @param summary (dict) 演化摘要，启用协同池时转发的摘要会附带池状态。
             @return None。
             """
             if pool is not None:

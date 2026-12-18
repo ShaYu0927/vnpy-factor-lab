@@ -90,17 +90,24 @@ class FactorValue:
     extra: Dict[str, FactorFieldValue] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
-        """Merge the deprecated ``extra`` input into canonical ``fields``."""
+        """
+        @brief Merge the deprecated ``extra`` input into canonical ``fields``.
+        """
         if self.extra:
             self.fields = {**self.extra, **self.fields}
         self.extra = self.fields
 
     @property
     def is_ready(self) -> bool:
+        """
+        @brief 判断因子计算结果是否包含可用数值。
+        """
         return self.status == FactorStatus.READY and self.value is not None
 
     def to_dict(self) -> Dict[str, Any]:
-        """Return a stable, serialization-safe representation."""
+        """
+        @brief Return a stable, serialization-safe representation.
+        """
         return {
             "symbol": self.symbol,
             "factor_name": self.factor_name,
@@ -136,17 +143,29 @@ class FactorBatchResult:
 
     @property
     def ok(self) -> bool:
+        """
+        @brief 判断批次结果中是否存在阻止成功的错误。
+        """
         return not self.errors
 
     def get(self, symbol: str, factor_name: str) -> Optional[FactorValue]:
-        """Return one factor value by its stable composite key."""
+        """
+        @brief Return one factor value by its stable composite key.
+
+        @param symbol (str)
+        @param factor_name (str)
+        """
         for value in self.values:
             if value.symbol == symbol and value.factor_name == factor_name:
                 return value
         return None
 
     def for_symbol(self, symbol: str) -> Dict[str, FactorValue]:
-        """Return all factor values for one symbol, keyed by factor name."""
+        """
+        @brief Return all factor values for one symbol, keyed by factor name.
+
+        @param symbol (str)
+        """
         return {
             value.factor_name: value
             for value in self.values
@@ -154,14 +173,20 @@ class FactorBatchResult:
         }
 
     def scalar_map(self, symbol: str) -> Dict[str, float | None]:
-        """Return the normalized scalar feature vector for one symbol."""
+        """
+        @brief Return the normalized scalar feature vector for one symbol.
+
+        @param symbol (str)
+        """
         return {
             factor_name: value.value
             for factor_name, value in self.for_symbol(symbol).items()
         }
 
     def to_records(self) -> List[Dict[str, Any]]:
-        """Return values as serialization-safe row records."""
+        """
+        @brief Return values as serialization-safe row records.
+        """
         return [value.to_dict() for value in self.values]
     
 class Factor(ABC):
@@ -181,7 +206,7 @@ class Factor(ABC):
     @abstractmethod
     def calculate(self, symbol: str, data: Any, context: FactorContext) -> Any:
         """
-        Calculate factor value for one symbol.
+        @brief Calculate factor value for one symbol.
 
         Args:
             symbol: Security symbol, for example "sh.600000".
@@ -191,16 +216,24 @@ class Factor(ABC):
         Returns:
             A scalar, FactorOutput, or legacy result object. The engine
             normalizes every supported return type into FactorValue.
+
+        @param symbol (str)
+        @param data (Any)
+        @param context (FactorContext)
         """
 
         raise NotImplementedError
 
     def validate(self, symbol: str, data: Any, context: FactorContext) -> bool:
         """
-        Optional validation hook.
+        @brief Optional validation hook.
 
         Override this method if the factor needs to check data length,
         columns, frequency, suspension status, etc.
+
+        @param symbol (str)
+        @param data (Any)
+        @param context (FactorContext)
         """
         return data is not None
     
@@ -227,6 +260,9 @@ class FactorEngineConfig:
     chunk_size: int = 256
 
     def resolved_workers(self) -> int:
+        """
+        @brief 计算配置允许使用的工作线程数量。
+        """
         if self.max_workers and self.max_workers > 0:
             return self.max_workers
 
@@ -252,6 +288,16 @@ class FactorEngine:
     """
 
     def __init__(self, factors: Sequence[Factor], mode: ExecutionMode = ExecutionMode.SYNC, max_workers: Optional[int] = None, fail_fast: bool = False, skip_invalid_data: bool = True, chunk_size: int = 256,) -> None:
+        """
+        @brief 初始化因子注册表和计算执行配置。
+
+        @param factors (Sequence[Factor])
+        @param mode (ExecutionMode)
+        @param max_workers (Optional[int])
+        @param fail_fast (bool)
+        @param skip_invalid_data (bool)
+        @param chunk_size (int)
+        """
         if not factors:
             raise ValueError("factors must not be empty")
 
@@ -272,21 +318,31 @@ class FactorEngine:
 
     @property
     def factors(self) -> Tuple[Factor, ...]:
+        """
+        @brief 返回已配置的因子集合。
+        """
         return self._factors
 
     @property
     def config(self) -> FactorEngineConfig:
+        """
+        @brief 返回当前因子引擎配置。
+        """
         return self._config
 
     def calculate_one(self, symbol: str, data: Any, context: Optional[FactorContext] = None,) -> FactorBatchResult:
         """
-        Calculate all factors for one symbol.
+        @brief Calculate all factors for one symbol.
+
+        @param symbol (str)
+        @param data (Any)
+        @param context (Optional[FactorContext])
         """
         return self.calculate_many({symbol: data}, context=context)
 
     def calculate_many(self, symbol_data_map: Mapping[str, Any], context: Optional[FactorContext] = None, ) -> FactorBatchResult:
         """
-        Calculate all configured factors for many symbols.
+        @brief Calculate all configured factors for many symbols.
 
         Args:
             symbol_data_map:
@@ -294,6 +350,9 @@ class FactorEngine:
 
             context:
                 Runtime context, for example trade_date.
+
+        @param symbol_data_map (Mapping[str, Any])
+        @param context (Optional[FactorContext])
         """
         if not symbol_data_map:
             return FactorBatchResult()
@@ -313,8 +372,12 @@ class FactorEngine:
 
     def calculate_factor_cross_section(self, factor_name: str, symbol_data_map: Mapping[str, Any], context: Optional[FactorContext] = None,) -> FactorBatchResult:
         """
-        Calculate one specific factor across many symbols.
+        @brief Calculate one specific factor across many symbols.
         Useful for cross-sectional factor ranking.
+
+        @param factor_name (str)
+        @param symbol_data_map (Mapping[str, Any])
+        @param context (Optional[FactorContext])
         """
 
         factor = self._get_factor(factor_name)
@@ -329,6 +392,9 @@ class FactorEngine:
         return engine.calculate_many(symbol_data_map, context=context)
 
     def _check_factor_names(self) -> None:
+        """
+        @brief 检查请求的因子名称是否合法。
+        """
         seen = set()
         for factor in self._factors:
             if not factor.name:
@@ -338,12 +404,23 @@ class FactorEngine:
             seen.add(factor.name)
 
     def _get_factor(self, factor_name: str) -> Factor:
+        """
+        @brief 按名称取得注册的因子实例。
+
+        @param factor_name (str)
+        """
         for factor in self._factors:
             if factor.name == factor_name:
                 return factor
         raise KeyError(f"factor not found: {factor_name}")
 
     def _build_tasks(self, symbol_data_map: Mapping[str, Any], context: FactorContext,) -> List[FactorTask]:
+        """
+        @brief 为请求的股票和因子构造待执行任务。
+
+        @param symbol_data_map (Mapping[str, Any])
+        @param context (FactorContext)
+        """
         tasks: List[FactorTask] = []
 
         for symbol, data in symbol_data_map.items():
@@ -363,6 +440,11 @@ class FactorEngine:
         return tasks
 
     def _run_sync(self, tasks: Sequence[FactorTask]) -> FactorBatchResult:
+        """
+        @brief 在当前线程逐个运行因子计算任务。
+
+        @param tasks (Sequence[FactorTask])
+        """
         values: List[FactorValue] = []
         errors: List[FactorError] = []
 
@@ -378,6 +460,11 @@ class FactorEngine:
         return FactorBatchResult(values=values, errors=errors)
 
     def _run_parallel(self, tasks: Sequence[FactorTask]) -> FactorBatchResult:
+        """
+        @brief 并发运行因子任务并汇总结果。
+
+        @param tasks (Sequence[FactorTask])
+        """
         values: List[FactorValue] = []
         errors: List[FactorError] = []
 
@@ -400,6 +487,11 @@ class FactorEngine:
         return FactorBatchResult(values=values, errors=errors)
 
     def _submit_tasks_with_recovery(self, tasks: Sequence[FactorTask]) -> List[Future]:
+        """
+        @brief 提交因子任务并在执行器失效时恢复。
+
+        @param tasks (Sequence[FactorTask])
+        """
         executor = self._ensure_executor()
 
         try:
@@ -419,20 +511,37 @@ class FactorEngine:
             return self._submit_tasks(executor, tasks)
 
     def _ensure_executor(self) -> Executor:
+        """
+        @brief 按候选执行模式获取或创建执行器。
+        """
         if self._executor is None:
             self._executor = self._create_executor()
 
         return self._executor
 
     def _submit_tasks(self, executor: Executor, tasks: Sequence[FactorTask],) -> List[Future]:
+        """
+        @brief 将一批因子任务提交到指定执行器。
+
+        @param executor (Executor)
+        @param tasks (Sequence[FactorTask])
+        """
         return [executor.submit(_execute_factor_task, task) for task in tasks]
 
     def _cancel_remaining(self, futures: Iterable[Future]) -> None:
+        """
+        @brief 取消尚未开始的因子任务。
+
+        @param futures (Iterable[Future])
+        """
         for future in futures:
             if not future.done():
                 future.cancel()
 
     def _select_executor(self):
+        """
+        @brief 按任务和配置选择执行器类型。
+        """
         if self._config.mode == ExecutionMode.THREAD:
             return ThreadPoolExecutor
 
@@ -442,6 +551,9 @@ class FactorEngine:
         raise ValueError(f"unsupported execution mode: {self._config.mode}")
 
     def _create_executor(self) -> Executor:
+        """
+        @brief 根据执行模式创建进程或线程执行器。
+        """
         if self._config.mode == ExecutionMode.THREAD:
             return ThreadPoolExecutor(
                 max_workers=self._config.resolved_workers(),
@@ -453,9 +565,11 @@ class FactorEngine:
 
 def _execute_factor_task(task: FactorTask) -> Tuple[Optional[FactorValue], Optional[FactorError]]:
     """
-    Top-level worker function.
+    @brief Top-level worker function.
 
     It must stay at module top level so ProcessPoolExecutor can pickle it.
+
+    @param task (FactorTask)
     """
 
     factor = task.factor
@@ -490,7 +604,14 @@ def _normalize_factor_value(
     raw_value: Any,
     trade_date: Optional[str],
 ) -> FactorValue:
-    """Normalize scalar, canonical, and legacy factor outputs."""
+    """
+    @brief Normalize scalar, canonical, and legacy factor outputs.
+
+    @param symbol (str)
+    @param factor (Factor)
+    @param raw_value (Any)
+    @param trade_date (Optional[str])
+    """
     if isinstance(raw_value, FactorOutput):
         value = _normalize_number(raw_value.value)
         status = raw_value.status
@@ -580,6 +701,11 @@ def _normalize_factor_value(
 
 
 def _normalize_number(value: Any) -> Optional[float]:
+    """
+    @brief 将因子值规范化为可用的数值。
+
+    @param value (Any)
+    """
     if not isinstance(value, Real):
         return None
 
@@ -590,6 +716,11 @@ def _normalize_number(value: Any) -> Optional[float]:
 
 
 def _normalize_fields(values: Mapping[str, Any]) -> Dict[str, FactorFieldValue]:
+    """
+    @brief 清洗和规范化因子输出字段。
+
+    @param values (Mapping[str, Any])
+    """
     fields: Dict[str, FactorFieldValue] = {}
 
     for key, value in values.items():

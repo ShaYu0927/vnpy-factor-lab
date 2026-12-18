@@ -21,6 +21,9 @@ class RankingBacktestConfig:
     annual_days: int = 252
 
     def __post_init__(self):
+        """
+        @brief 校验排名回测的持仓数、调仓间隔以及成本参数。
+        """
         for value in (
             self.top_k,
             self.rebalance_every,
@@ -60,11 +63,16 @@ def backtest_ranking(
     predictions: pl.DataFrame,
     config: RankingBacktestConfig,
 ) -> RankingBacktestResult:
-    """Execute earlier scores at a later close, mark positions daily, deduct fees.
+    """
+    @brief Execute earlier scores at a later close, mark positions daily, deduct fees.
 
     Fractional shares and constant proportional costs are research assumptions.
     Optional can_buy/can_sell flags restrict execution. Missing held prices fail
     explicitly; they are never silently dropped from NAV or filled for trading.
+
+    @param market (pl.DataFrame)
+    @param predictions (pl.DataFrame)
+    @param config (RankingBacktestConfig)
     """
     market = MarketFrame(market).frame
     signals = FactorFrame(predictions.select("datetime", "vt_symbol", "prediction"))
@@ -91,12 +99,26 @@ def backtest_ranking(
         }
 
         def price(symbol, quotes=quotes, day=day):
+            """
+            @brief 读取当前交易日用于估值或成交的股票价格。
+
+            @param symbol (str)
+            @param quotes (dict[str, dict[str, Any]])
+            @param day (date | datetime)
+            """
             value = quotes.get(symbol, {}).get("close")
             if value is None or not math.isfinite(value) or value <= 0:
                 raise ValueError(f"missing or invalid held price: {day} {symbol}")
             return float(value)
 
         def allowed(symbol, side, quotes=quotes):
+            """
+            @brief 检查行情是否允许指定方向的模拟交易。
+
+            @param symbol (str)
+            @param side (Literal["buy", "sell"])
+            @param quotes (dict[str, dict[str, Any]])
+            """
             row = quotes.get(symbol, {})
             value, volume = row.get("close"), row.get("volume", 1.0)
             return (
@@ -137,6 +159,15 @@ def backtest_ranking(
                     targets[symbol] = positions[symbol]
 
             def execute(symbol, quantity, side, day=day, signal_day=signal_day):
+                """
+                @brief 执行模拟买卖，并更新资金、持仓和成交记录。
+
+                @param symbol (str)
+                @param quantity (float)
+                @param side (Literal["buy", "sell"])
+                @param day (date | datetime)
+                @param signal_day (date | datetime)
+                """
                 nonlocal cash, cost, notional
                 close = price(symbol)
                 fill = close * (

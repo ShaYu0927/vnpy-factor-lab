@@ -7,6 +7,14 @@ from vnpy.datafeed.datafeed_data_parquet_feed import ParquetDataFeed
 
 
 def write_stock(root, source, symbol, dates):
+    """
+    @brief 写入单只测试股票的下载器行情数据。
+
+    @param root (Path)
+    @param source (str)
+    @param symbol (str)
+    @param dates (Sequence[date | datetime])
+    """
     path = root / "raw" / source / f"{symbol}.parquet"
     path.parent.mkdir(parents=True, exist_ok=True)
     pl.DataFrame({"date": dates, "symbol": [symbol] * len(dates),
@@ -16,6 +24,11 @@ def write_stock(root, source, symbol, dates):
 
 
 def test_downloader_frame_and_replay(tmp_path):
+    """
+    @brief 验证下载器行情可以读成表并用于事件回放。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    """
     write_stock(tmp_path, "eastmoney", "600000.SH", [date(2026, 5, 1), date(2026, 5, 4)])
     write_stock(tmp_path, "tencent", "600004.SH", [date(2026, 5, 1), date(2026, 5, 4)])
     feed = ParquetDataFeed(tmp_path)
@@ -31,6 +44,11 @@ def test_downloader_frame_and_replay(tmp_path):
 
 
 def test_downloader_direct_raw_files(tmp_path):
+    """
+    @brief 验证直接从下载器原始文件读取行情。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    """
     write_stock(tmp_path, "provider", "600000.SH", [date(2026, 5, 1)])
     (tmp_path / "raw" / "provider" / "600000.SH.parquet").rename(
         tmp_path / "raw" / "600000.SH.parquet"
@@ -42,6 +60,11 @@ def test_downloader_direct_raw_files(tmp_path):
 
 
 def test_downloader_missing_and_ambiguous_files(tmp_path):
+    """
+    @brief 验证缺失文件和文件匹配不唯一的错误处理。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    """
     write_stock(tmp_path, "eastmoney", "600000.SH", [date(2026, 5, 1)])
     feed = ParquetDataFeed(tmp_path)
     with pytest.raises(FileNotFoundError, match="SHSE.600004"):

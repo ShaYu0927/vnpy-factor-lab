@@ -26,7 +26,11 @@ from .ga_tree import _nodes, _replace
 
 
 def _finite_diagnostics(value):
-    """Keep invalid fitness reports writable as strict JSON (NaN becomes null)."""
+    """
+    @brief Keep invalid fitness reports writable as strict JSON (NaN becomes null).
+
+    @param value (object)
+    """
     if isinstance(value, float) and not isfinite(value):
         return None
     if isinstance(value, dict):
@@ -54,11 +58,11 @@ class WarmStartEvolutionEngine:
         """
         @brief 初始化热启动演化引擎及运行状态。
 
-        @param space 表达式搜索空间，用于约束与校验公式。
-        @param config 演化参数，包括种群、代数和随机种子。
-        @param evaluator 候选表达式的训练适应度评分器。
-        @param seed_alphas 种子配置序列，每项包含名称和公式。
-        @param review_population 可选种群评审回调，返回以候选指纹为键的评审记录。
+        @param space (SearchSpace) 表达式搜索空间，用于约束与校验公式。
+        @param config (EvolutionConfig) 演化参数，包括种群、代数和随机种子。
+        @param evaluator (FitnessEvaluator) 候选表达式的训练适应度评分器。
+        @param seed_alphas (Sequence[Mapping[str, str]]) 种子配置序列，每项包含名称和公式。
+        @param review_population (Callable[[Population], dict] | None) 可选种群评审回调，返回以候选指纹为键的评审记录。
         @return None。
         """
         self.space, self.config, self.evaluator = space, config, evaluator
@@ -75,7 +79,7 @@ class WarmStartEvolutionEngine:
         """
         @brief 按表达式指纹复用或计算训练适应度。
 
-        @param tree 待评分的表达式树。
+        @param tree (Node) 待评分的表达式树。
         @return 表达式的训练适应度及评分诊断。
         """
         key = tree_fingerprint(tree)
@@ -92,7 +96,7 @@ class WarmStartEvolutionEngine:
         """
         @brief 检查训练评分、覆盖率和有效 IC 天数是否满足准入条件。
 
-        @param fitness 待检查的训练适应度。
+        @param fitness (Fitness) 待检查的训练适应度。
         @return 检查通过时返回 None，否则返回拒绝原因。
         """
         if fitness.outcome != "scored" or fitness.error:
@@ -114,12 +118,12 @@ class WarmStartEvolutionEngine:
         """
         @brief 对已通过结构校验的表达式评分并创建个体。
 
-        @param tree 候选表达式树。
-        @param analysis 结构校验结果，提供回看长度和引用字段。
-        @param generation 候选所属代数，种子和剪枝候选为第 0 代。
-        @param origin 候选来源，例如种子、剪枝、变异或交叉。
-        @param parents 父代指纹元组，种子传空元组。
-        @param seed_name 候选所属的原始种子名称。
+        @param tree (Node) 候选表达式树。
+        @param analysis (ExpressionAnalysis) 结构校验结果，提供回看长度和引用字段。
+        @param generation (int) 候选所属代数，种子和剪枝候选为第 0 代。
+        @param origin (str) 候选来源，例如种子、剪枝、变异或交叉。
+        @param parents (tuple[str, ...]) 父代指纹元组，种子传空元组。
+        @param seed_name (str) 候选所属的原始种子名称。
         @return 成功时返回 (个体, None)，拒绝时返回 (None, 原因)。
         """
         fitness = self._evaluate(tree)
@@ -135,8 +139,8 @@ class WarmStartEvolutionEngine:
         """
         @brief 解析并评分单个种子公式，记录准入结果。
 
-        @param index 种子在配置序列中的零基索引。
-        @param raw 包含 name 和 formula 的种子配置。
+        @param index (int) 种子在配置序列中的零基索引。
+        @param raw (Mapping[str, str]) 包含 name 和 formula 的种子配置。
         @return 通过准入时返回第 0 代个体，拒绝时返回 None。
         """
         record = {"index": index, "name": None, "formula": None, "status": "rejected"}
@@ -169,12 +173,12 @@ class WarmStartEvolutionEngine:
         """
         @brief 从当前种群提出一个待校验和评分的后代。
 
-        @param population 用于选择父代的当前种群。
-        @param random 当前种子专用的随机数生成器。
-        @param selector 用于选择父代的锦标赛选择器。
-        @param mutator 用于生成点变异的操作器。
-        @param crossover 用于交换兼容节点的受限交叉操作器。
-        @param first_mutations 首代点变异迭代器，后续代传 None。
+        @param population (Population) 用于选择父代的当前种群。
+        @param random (Random) 当前种子专用的随机数生成器。
+        @param selector (Selector) 用于选择父代的锦标赛选择器。
+        @param mutator (PointMutator) 用于生成点变异的操作器。
+        @param crossover (RestrictedCrossover) 用于交换兼容节点的受限交叉操作器。
+        @param first_mutations (Iterator[Node] | None) 首代点变异迭代器，后续代传 None。
         @return (后代表达式树, 操作来源, 父代指纹元组)。无法提出后代时树为 None。
         """
         if first_mutations is not None:
@@ -197,7 +201,7 @@ class WarmStartEvolutionEngine:
         """
         @brief 用训练集评分尝试通过单次节点替换简化种子公式。
 
-        @param seed 已通过准入的种子个体，提供原始表达式树和训练成绩。
+        @param seed (Individual) 已通过准入的种子个体，提供原始表达式树和训练成绩。
         @return (选中的个体, 剪枝记录)。无合格候选时返回原种子。
         记录包含已评分候选数、是否选中剪枝结果、原公式和结果公式。
         """
@@ -258,9 +262,9 @@ class WarmStartEvolutionEngine:
         """
         @brief 为演化事件分配本次运行内的全局序号并调用进度回调。
 
-        @param created 本次事件报告的新增个体。
-        @param summary 演化摘要，原地写入 event_index。
-        @param on_generation 可选回调，接收 (事件序号, 新增个体, 演化摘要)。
+        @param created (list[Individual]) 本次事件报告的新增个体。
+        @param summary (dict) 演化摘要，原地写入 event_index。
+        @param on_generation (Callable[[int, list[Individual], dict], None] | None) 可选回调，接收 (事件序号, 新增个体, 演化摘要)。
         @return None。
         """
         # A global event id avoids overwriting files across independent seeds.
@@ -278,13 +282,13 @@ class WarmStartEvolutionEngine:
         """
         @brief 生成并评分本代后代，组装新种群并记录演化统计。
 
-        @param population 上一代种群，用于保留精英和选择父代。
-        @param generation 本次生成的代数，从 1 开始。
-        @param seed 起始种子，提供首代变异的公式和后代必须遵循的树结构。
-        @param random 当前种子使用的随机数生成器。
-        @param selector 用于锦标赛选亲的选择器。
-        @param mutator 用于枚举或生成点变异的操作器。
-        @param crossover 用于交换兼容子树的受限交叉操作器。
+        @param population (Population) 上一代种群，用于保留精英和选择父代。
+        @param generation (int) 本次生成的代数，从 1 开始。
+        @param seed (Individual) 起始种子，提供首代变异的公式和后代必须遵循的树结构。
+        @param random (Random) 当前种子使用的随机数生成器。
+        @param selector (Selector) 用于锦标赛选亲的选择器。
+        @param mutator (PointMutator) 用于枚举或生成点变异的操作器。
+        @param crossover (RestrictedCrossover) 用于交换兼容子树的受限交叉操作器。
         @return 按顺序返回新种群、本代新增个体列表、统计摘要和停止状态。
         """
         template = structure_signature(seed.candidate.tree)
@@ -358,9 +362,9 @@ class WarmStartEvolutionEngine:
         """
         @brief 以单个种子为起点逐代演化，并保存最终种群及演化历史。
 
-        @param index 种子在配置序列中的零基索引。
-        @param seed 经准入和剪枝流程选定的起始个体。
-        @param on_generation 可选回调，接收 (事件序号, 新增个体, 演化摘要)。
+        @param index (int) 种子在配置序列中的零基索引。
+        @param seed (Individual) 经准入和剪枝流程选定的起始个体。
+        @param on_generation (Callable[[int, list[Individual], dict], None] | None) 可选回调，接收 (事件序号, 新增个体, 演化摘要)。
         @return 该种子历代发现的唯一有效个体列表，包含起始个体。
         """
         template = structure_signature(seed.candidate.tree)
@@ -418,7 +422,7 @@ class WarmStartEvolutionEngine:
         """
         @brief 重置运行状态，对通过准入的种子分别剪枝并演化。
 
-        @param on_generation 可选回调，接收 (事件序号, 新增个体, 演化摘要)。
+        @param on_generation (Callable[[int, list[Individual], dict], None] | None) 可选回调，接收 (事件序号, 新增个体, 演化摘要)。
         @return 按表达式指纹去重的有效个体列表，包含所有通过准入的原始种子。
         @throws ValueError 未配置种子，或所有种子均未通过准入。
         """

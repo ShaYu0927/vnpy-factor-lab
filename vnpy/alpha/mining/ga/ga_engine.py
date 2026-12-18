@@ -34,6 +34,17 @@ class EvolutionEngine:
         mutator: Mutator | None = None,
         seed_alphas: Sequence[Mapping[str, str]] = (),
     ) -> None:
+        """
+        @brief 配置种群进化使用的生成器、评分器和遗传操作。
+
+        @param space (SearchSpace)
+        @param config (EvolutionConfig)
+        @param evaluator (FitnessEvaluator)
+        @param selector (Selector | None)
+        @param crossover (Crossover | None)
+        @param mutator (Mutator | None)
+        @param seed_alphas (Sequence[Mapping[str, str]])
+        """
         # 搜索空间限定字段、算子、树深度、节点数和回看长度；
         # 配置控制种群规模、代数等；评分器评价候选因子的效果。
         self.space, self.config, self.evaluator = space, config, evaluator
@@ -58,13 +69,26 @@ class EvolutionEngine:
         self.population = Population(0, ())
 
     def _validate_tree(self, tree: Node):
-        """Apply the same configured search-space limits to seeds and generated trees."""
+        """
+        @brief Apply the same configured search-space limits to seeds and generated trees.
+
+        @param tree (Node)
+        """
         return self.generator.validate_tree(tree)
 
     def _accept(self, tree: Node, generation: int, origin: str,
                 parents: tuple[str, ...] = (), *, seed_name: str | None = None,
                 require_scored: bool = False) -> tuple[Individual | None, str | None]:
-        """Validate, deduplicate and score a candidate; return a rejection reason."""
+        """
+        @brief Validate, deduplicate and score a candidate; return a rejection reason.
+
+        @param tree (Node)
+        @param generation (int)
+        @param origin (str)
+        @param parents (tuple[str, ...])
+        @param seed_name (str | None)
+        @param require_scored (bool)
+        """
         key = tree_fingerprint(tree)
 
         # 同一指纹只尝试一次。
@@ -101,7 +125,11 @@ class EvolutionEngine:
         return item, None
 
     def _initial_seeds(self, generation: int) -> list[Individual]:
-        """Parse and score configured alphas, then retain the best fitting seeds."""
+        """
+        @brief Parse and score configured alphas, then retain the best fitting seeds.
+
+        @param generation (int)
+        """
         eligible: list[tuple[Individual, dict]] = []
         for index, raw in enumerate(self.seed_alphas):
             record: dict = {"index": index, "name": None, "formula": None}
@@ -131,7 +159,11 @@ class EvolutionEngine:
         return [item for item, record in eligible if record["status"] == "admitted"]
 
     def _propose(self, population: Population,) -> tuple[Node, str, tuple[str, ...]]:
-        """提出一个候选表达树，返回树、来源和父代指纹"""
+        """
+        @brief 提出一个候选表达树，返回树、来源和父代指纹
+
+        @param population (Population)
+        """
 
         # 空种群只能随机生成；已有种群时仍保留 12% 的随机生成概率，
         # 为搜索引入新的表达式结构。
@@ -167,7 +199,11 @@ class EvolutionEngine:
         )
 
     def next_generation(self, population: Population,) -> tuple[Population, list[Individual], dict]:
-        """保留精英并补充新候选，构建下一代及其统计信息。"""
+        """
+        @brief 保留精英并补充新候选，构建下一代及其统计信息。
+
+        @param population (Population)
+        """
         generation = population.generation + 1
 
         # 直接继承上一代的精英，不重新生成或评分。
@@ -225,7 +261,11 @@ class EvolutionEngine:
         return next_population, created, summary
 
     def run(self, on_generation=None) -> list[Individual]:
-        """运行指定代数，返回本次运行中新接收的全部候选。"""
+        """
+        @brief 运行指定代数，返回本次运行中新接收的全部候选。
+
+        @param on_generation (Callable[[int, list[Individual], dict], None] | None)
+        """
         history: list[Individual] = []
 
         for _ in range(self.config.generations):

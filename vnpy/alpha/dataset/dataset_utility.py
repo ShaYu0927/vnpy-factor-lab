@@ -9,21 +9,33 @@ class DataProxy:
     """Feature data proxy"""
 
     def __init__(self, df: pl.DataFrame) -> None:
-        """Constructor"""
+        """
+        @brief Constructor
+
+        @param df (pl.DataFrame)
+        """
         self.name: str = df.columns[-1]
         self.df: pl.DataFrame = df.rename({self.name: "data"})
 
         # Note that for numerical expressions, variables should be placed before numbers. e.g. a * 2
 
     def result(self, s: pl.Series) -> "DataProxy":
-        """Convert series data to feature object"""
+        """
+        @brief Convert series data to feature object
+
+        @param s (pl.Series)
+        """
         result: pl.DataFrame = self.df[["datetime", "vt_symbol"]]
         result = result.with_columns(other=s)
 
         return DataProxy(result)
 
     def __add__(self, other: Union["DataProxy", int, float]) -> "DataProxy":
-        """Addition operation"""
+        """
+        @brief Addition operation
+
+        @param other (Union['DataProxy', int, float])
+        """
         if isinstance(other, DataProxy):
             s: pl.Series = self.df["data"] + other.df["data"]
         else:
@@ -31,11 +43,19 @@ class DataProxy:
         return self.result(s)
 
     def __radd__(self, other: Union["DataProxy", int, float]) -> "DataProxy":
-        """Right addition operation."""
+        """
+        @brief Right addition operation.
+
+        @param other (Union['DataProxy', int, float])
+        """
         return self + other
 
     def __sub__(self, other: Union["DataProxy", int, float]) -> "DataProxy":
-        """Subtraction operation"""
+        """
+        @brief Subtraction operation
+
+        @param other (Union['DataProxy', int, float])
+        """
         if isinstance(other, DataProxy):
             s: pl.Series = self.df["data"] - other.df["data"]
         else:
@@ -43,7 +63,11 @@ class DataProxy:
         return self.result(s)
 
     def __rsub__(self, other: Union["DataProxy", int, float]) -> "DataProxy":
-        """Right subtraction operation."""
+        """
+        @brief Right subtraction operation.
+
+        @param other (Union['DataProxy', int, float])
+        """
         if isinstance(other, DataProxy):
             s: pl.Series = other.df["data"] - self.df["data"]
         else:
@@ -51,7 +75,11 @@ class DataProxy:
         return self.result(s)
 
     def __mul__(self, other: Union["DataProxy", int, float]) -> "DataProxy":
-        """Multiplication operation"""
+        """
+        @brief Multiplication operation
+
+        @param other (Union['DataProxy', int, float])
+        """
         if isinstance(other, DataProxy):
             s: pl.Series = self.df["data"] * other.df["data"]
         else:
@@ -59,7 +87,11 @@ class DataProxy:
         return self.result(s)
 
     def __rmul__(self, other: Union["DataProxy", int, float]) -> "DataProxy":
-        """Right multiplication operation"""
+        """
+        @brief Right multiplication operation
+
+        @param other (Union['DataProxy', int, float])
+        """
         if isinstance(other, DataProxy):
             s: pl.Series = self.df["data"] * other.df["data"]
         else:
@@ -67,7 +99,11 @@ class DataProxy:
         return self.result(s)
 
     def __truediv__(self, other: Union["DataProxy", int, float]) -> "DataProxy":
-        """Division operation"""
+        """
+        @brief Division operation
+
+        @param other (Union['DataProxy', int, float])
+        """
         if isinstance(other, DataProxy):
             s: pl.Series = self.df["data"] / other.df["data"]
         else:
@@ -75,7 +111,11 @@ class DataProxy:
         return self.result(s)
 
     def __rtruediv__(self, other: Union["DataProxy", int, float]) -> "DataProxy":
-        """Right division operation."""
+        """
+        @brief Right division operation.
+
+        @param other (Union['DataProxy', int, float])
+        """
         if isinstance(other, DataProxy):
             s: pl.Series = other.df["data"] / self.df["data"]
         else:
@@ -83,12 +123,18 @@ class DataProxy:
         return self.result(s)
 
     def __abs__(self) -> "DataProxy":
-        """Get absolute value"""
+        """
+        @brief Get absolute value
+        """
         s: pl.Series = self.df["data"].abs()
         return self.result(s)
 
     def __gt__(self, other: Union["DataProxy", int, float]) -> "DataProxy":
-        """Greater than comparison"""
+        """
+        @brief Greater than comparison
+
+        @param other (Union['DataProxy', int, float])
+        """
         if isinstance(other, DataProxy):
             s: pl.Series = self.df["data"] > other.df["data"]
         else:
@@ -96,7 +142,11 @@ class DataProxy:
         return self.result(s.cast(pl.Int32))
 
     def __ge__(self, other: Union["DataProxy", int, float]) -> "DataProxy":
-        """Greater than or equal comparison"""
+        """
+        @brief Greater than or equal comparison
+
+        @param other (Union['DataProxy', int, float])
+        """
         if isinstance(other, DataProxy):
             s: pl.Series = self.df["data"] >= other.df["data"]
         else:
@@ -104,7 +154,11 @@ class DataProxy:
         return self.result(s.cast(pl.Int32))
 
     def __lt__(self, other: Union["DataProxy", int, float]) -> "DataProxy":
-        """Less than comparison"""
+        """
+        @brief Less than comparison
+
+        @param other (Union['DataProxy', int, float])
+        """
         if isinstance(other, DataProxy):
             s: pl.Series = self.df["data"] < other.df["data"]
         else:
@@ -112,7 +166,11 @@ class DataProxy:
         return self.result(s.cast(pl.Int32))
 
     def __le__(self, other: Union["DataProxy", int, float]) -> "DataProxy":
-        """Less than or equal comparison"""
+        """
+        @brief Less than or equal comparison
+
+        @param other (Union['DataProxy', int, float])
+        """
         if isinstance(other, DataProxy):
             s: pl.Series = self.df["data"] <= other.df["data"]
         else:
@@ -120,7 +178,11 @@ class DataProxy:
         return self.result(s.cast(pl.Int32))
 
     def __eq__(self, other: Union["DataProxy", int, float]) -> "DataProxy":    # type: ignore
-        """Equal comparison"""
+        """
+        @brief Equal comparison
+
+        @param other (Union['DataProxy', int, float])
+        """
         if isinstance(other, DataProxy):
             s = self.df["data"] == other.df["data"]
         else:
@@ -129,7 +191,12 @@ class DataProxy:
 
 
 def calculate_by_expression(df: pl.DataFrame, expression: str) -> pl.DataFrame:
-    """Execute calculation based on expression"""
+    """
+    @brief Execute calculation based on expression
+
+    @param df (pl.DataFrame)
+    @param expression (str)
+    """
     # Import operators locally to avoid polluting global namespace
     from .dataset_ts_function import (              # noqa
         ts_delay,
@@ -188,7 +255,12 @@ def calculate_by_expression(df: pl.DataFrame, expression: str) -> pl.DataFrame:
 
 
 def calculate_by_polars(df: pl.DataFrame, expression: pl.expr.expr.Expr) -> pl.DataFrame:
-    """Execute calculation based on Polars expression"""
+    """
+    @brief Execute calculation based on Polars expression
+
+    @param df (pl.DataFrame)
+    @param expression (pl.expr.expr.Expr)
+    """
     return df.select([
         "datetime",
         "vt_symbol",
@@ -197,7 +269,11 @@ def calculate_by_polars(df: pl.DataFrame, expression: pl.expr.expr.Expr) -> pl.D
 
 
 def to_datetime(arg: datetime | str) -> datetime:
-    """Convert time data type"""
+    """
+    @brief Convert time data type
+
+    @param arg (datetime | str)
+    """
     if isinstance(arg, str):
         if "-" in arg:
             fmt: str = "%Y-%m-%d"

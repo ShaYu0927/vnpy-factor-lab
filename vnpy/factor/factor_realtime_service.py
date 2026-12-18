@@ -30,7 +30,7 @@ class RealtimeAlphaService:
         **_legacy_options,
     ) -> None:
         """
-        初始化实时因子计算服务。
+        @brief 初始化实时因子计算服务。
 
         参数:
             bar_cache: 保存各股票历史 Bar 的行情缓存。
@@ -43,6 +43,17 @@ class RealtimeAlphaService:
             factor_pool: 冻结的日频协同组合，要求显式股票池及完整同步截面。
             pool_factor_name: 组合值在 AlphaSample 和 FACTOR 事件中的因子名称。
             _legacy_options: 接收旧接口参数，当前实现不使用。
+
+        @param bar_cache (BarCache)
+        @param sample_cache (AlphaSampleCache)
+        @param definitions (Sequence[AlphaDefinition | Alpha])
+        @param frequency (str)
+        @param universe (Sequence[str] | None)
+        @param alpha_engine (AlphaEngine | None)
+        @param optional_names (Sequence[str])
+        @param factor_pool (FrozenAlphaPool | None)
+        @param pool_factor_name (str)
+        @param _legacy_options (Any)
         """
         self.bar_cache = bar_cache
         self.sample_cache = sample_cache
@@ -103,10 +114,12 @@ class RealtimeAlphaService:
 
     def on_bar(self, bar) -> AlphaSample | None:
         """
-        接收单根 Bar 通过批量入口更新行情并计算因子。
+        @brief 接收单根 Bar 通过批量入口更新行情并计算因子。
 
         返回:
             当前股票的 Alpha 样本；没有生成对应结果时返回 None。
+
+        @param bar (MarketBar) 支持行情字段的记录，可以是 MarketBar 或兼容记录。
         """
         samples = self.on_bars([bar] if bar is not None else [])
 
@@ -118,7 +131,7 @@ class RealtimeAlphaService:
 
     def on_bars(self, bars: Sequence) -> list[AlphaSample]:
         """
-        接收同一时间戳的一批 Bar 使用各股票缓存历史计算最新因子。
+        @brief 接收同一时间戳的一批 Bar 使用各股票缓存历史计算最新因子。
 
         流程:
             校验输入 → 更新行情缓存 → 收集历史 → 计算 → 保存样本。
@@ -128,6 +141,8 @@ class RealtimeAlphaService:
 
         异常:
             ValueError: 批次时间戳不一致、股票重复或行情发生时间倒退。
+
+        @param bars (Sequence)
         """
         # 每次调用先清空上一次结果，避免提前返回时残留旧结果。
         self.latest_samples = []
@@ -273,11 +288,22 @@ class RealtimeAlphaService:
         return samples
 
     def _record_pool_status(self, status: str, at: datetime, reason: str = "") -> None:
+        """
+        @brief 记录当前截面的因子池状态及诊断信息。
+
+        @param status (str)
+        @param at (datetime)
+        @param reason (str)
+        """
         self.pool_counts[status] = self.pool_counts.get(status, 0) + 1
         self.pool_status = {"status": status, "at": at.isoformat(), "reason": reason}
 
     def finish_timestamp(self, at: datetime) -> None:
-        """Close a replay/live snapshot and record any missing current bars."""
+        """
+        @brief Close a replay/live snapshot and record any missing current bars.
+
+        @param at (datetime)
+        """
         if self.factor_pool is None or self._pool_at != at or self._pool_done:
             return
         missing = [symbol for symbol in self.universe if (
@@ -294,7 +320,7 @@ class RealtimeAlphaService:
         **_legacy_options,
     ) -> list[AlphaSample]:
         """
-        从缓存读取指定股票的历史，直接计算最新因子样本。
+        @brief 从缓存读取指定股票的历史，直接计算最新因子样本。
 
         参数:
             symbols: 参与计算的股票列表。
@@ -306,6 +332,11 @@ class RealtimeAlphaService:
             此入口不执行 on_bars 中的股票池完整性和时间同步检查，
             也不更新 latest_samples、latest_batch_result 或样本缓存。
             启用协同池时禁止此入口，须通过 on_bars 计算完整同步截面。
+
+        @param symbols (Sequence[str])
+        @param at (datetime | None)
+        @param count (int | None)
+        @param _legacy_options (Any)
         """
         # count 为 None 或 0 时，使用引擎默认历史数量。
         if self.factor_pool is not None:
@@ -335,9 +366,11 @@ class RealtimeAlphaService:
 
     def calculate(self, frame) -> object:
         """
-        使用同一个 Alpha 引擎计算外部传入的数据表。
+        @brief 使用同一个 Alpha 引擎计算外部传入的数据表。
 
         供离线调用方使用，不读取或更新实时缓存。
+
+        @param frame (pl.DataFrame)
         """
         if self.factor_pool is not None:
             raise ValueError("pool calculation requires synchronized on_bars")
@@ -346,10 +379,12 @@ class RealtimeAlphaService:
 
 def _bar_datetime(bar) -> datetime:
     """
-    提取 Bar 的时间戳。
+    @brief 提取 Bar 的时间戳。
 
     按 datetime、bob、eob 的顺序取第一个真值字段，
     并要求最终取出的值是 datetime 对象。
+
+    @param bar (MarketBar) 可通过 datetime、bob 或 eob 取得时间的行情记录。
     """
     value = (
         getattr(bar, "datetime", None)
@@ -363,10 +398,12 @@ def _bar_datetime(bar) -> datetime:
 
 def _to_factor_result(samples: Sequence[AlphaSample],) -> FactorBatchResult:
     """
-    将 Alpha 样本转换为旧 Factor 接口的批量结果。
+    @brief 将 Alpha 样本转换为旧 Factor 接口的批量结果。
 
     每个样本中的每个因子生成一个 FactorValue
     保存股票、因子名称、因子值及样本时间。
+
+    @param samples (Sequence[AlphaSample])
     """
     values = [
         FactorValue(

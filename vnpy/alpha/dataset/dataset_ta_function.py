@@ -10,18 +10,31 @@ from .dataset_utility import DataProxy
 
 
 def to_pd_series(feature: DataProxy) -> pd.Series:
-    """Convert to pandas.Series data structure"""
+    """
+    @brief Convert to pandas.Series data structure
+
+    @param feature (DataProxy)
+    """
     series: pd.Series = feature.df.to_pandas().set_index(["datetime", "vt_symbol"])["data"]
     return series
 
 
 def to_pl_dataframe(series: pd.Series) -> pl.DataFrame:
-    """Convert to polars.DataFrame data structure"""
+    """
+    @brief Convert to polars.DataFrame data structure
+
+    @param series (pd.Series)
+    """
     return pl.from_pandas(series.reset_index().rename(columns={0: "data"}))
 
 
 def ta_rsi(close: DataProxy, window: int) -> DataProxy:
-    """Calculate RSI indicator by contract"""
+    """
+    @brief Calculate RSI indicator by contract
+
+    @param close (DataProxy)
+    @param window (int)
+    """
     close_: pd.Series = to_pd_series(close)
 
     result: pd.Series = talib.RSI(close_, timeperiod=window)   # type: ignore
@@ -31,7 +44,14 @@ def ta_rsi(close: DataProxy, window: int) -> DataProxy:
 
 
 def ta_atr(high: DataProxy, low: DataProxy, close: DataProxy, window: int) -> DataProxy:
-    """Calculate ATR indicator by contract"""
+    """
+    @brief Calculate ATR indicator by contract
+
+    @param high (DataProxy)
+    @param low (DataProxy)
+    @param close (DataProxy)
+    @param window (int)
+    """
     high_: pd.Series = to_pd_series(high)
     low_: pd.Series = to_pd_series(low)
     close_: pd.Series = to_pd_series(close)

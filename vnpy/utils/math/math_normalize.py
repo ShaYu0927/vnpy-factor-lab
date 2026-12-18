@@ -15,9 +15,13 @@ class NormalizeMath(MathBase):
     @staticmethod
     def z_score(value: float | int | None, values: Iterable[float | int | None], default: float = 0.0,) -> float:
         """
-        Z-Score
+        @brief Z-Score
 
         z = (value - mean) / std
+
+        @param value (float | int | None)
+        @param values (Iterable[float | int | None])
+        @param default (float)
         """
         if not NormalizeMath.is_valid(value):
             return default
@@ -35,7 +39,11 @@ class NormalizeMath(MathBase):
     @staticmethod
     def latest_z_score(values: list[float | int | None], window: int, default: float = 0.0,) -> float:
         """
-        最新值在最近 window 个数据里的 Z-Score
+        @brief 最新值在最近 window 个数据里的 Z-Score
+
+        @param values (list[float | int | None])
+        @param window (int)
+        @param default (float)
         """
         tail_values = NormalizeMath.tail(values, window)
 
@@ -47,9 +55,13 @@ class NormalizeMath(MathBase):
     @staticmethod
     def percentile(values: Iterable[float | int | None], q: float, default: float = 0.0,) -> float:
         """
-        分位数
+        @brief 分位数
 
         q 范围：[0, 1]
+
+        @param values (Iterable[float | int | None])
+        @param q (float)
+        @param default (float)
         """
         clean_values = sorted(NormalizeMath.clean(values))
 
@@ -72,9 +84,13 @@ class NormalizeMath(MathBase):
     @staticmethod
     def rank_pct(value: float | int | None, values: Iterable[float | int | None], default: float = 0.0,) -> float:
         """
-        百分位排名
+        @brief 百分位排名
 
         返回范围：[0, 1]
+
+        @param value (float | int | None)
+        @param values (Iterable[float | int | None])
+        @param default (float)
         """
         if not NormalizeMath.is_valid(value):
             return default
@@ -93,9 +109,13 @@ class NormalizeMath(MathBase):
     @staticmethod
     def winsorize(values: Iterable[float | int | None], lower_q: float = 0.05, upper_q: float = 0.95,) -> list[float]:
         """
-        缩尾处理
+        @brief 缩尾处理
 
         用于降低极端值对因子的影响。
+
+        @param values (Iterable[float | int | None])
+        @param lower_q (float)
+        @param upper_q (float)
         """
         clean_values = NormalizeMath.clean(values)
 
@@ -110,6 +130,11 @@ class NormalizeMath(MathBase):
     @staticmethod
     def min_max_scale(value: float, min_value: float, max_value: float, default: float = 0.0,) -> float:
         """
-        Min-Max 归一化
+        @brief Min-Max 归一化
+
+        @param value (float)
+        @param min_value (float)
+        @param max_value (float)
+        @param default (float)
         """
         return NormalizeMath.safe_div(value - min_value, max_value - min_value, default=default,)

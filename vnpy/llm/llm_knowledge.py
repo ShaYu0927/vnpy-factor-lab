@@ -21,7 +21,7 @@ class FinancialKnowledgeBase:
         """
         @brief 加载带来源和检索词的金融摘记。
 
-        @param path UTF-8 JSON 文件，顶层为摘记列表。
+        @param path (str | Path) UTF-8 JSON 文件，顶层为摘记列表。
         @return None。
         """
         rows = json.loads(Path(path).read_text(encoding="utf-8-sig"))
@@ -47,8 +47,8 @@ class FinancialKnowledgeBase:
         """
         @brief 按匹配的检索词数量返回相关摘记。
 
-        @param query 因子公式或金融研究问题。
-        @param limit 最多返回的摘记数。
+        @param query (str) 因子公式或金融研究问题。
+        @param limit (int) 最多返回的摘记数。
         @return 相关摘记，匹配分相同时按知识库顺序排列。
         """
         query = query.casefold()

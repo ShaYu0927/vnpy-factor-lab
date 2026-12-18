@@ -5,6 +5,14 @@ from pathlib import Path
 
 
 def write_report(path: Path, manifest: dict, summary: list, daily: list) -> None:
+    """
+    @brief 将因子评价结果渲染为可本地打开的 HTML 报告。
+
+    @param path (Path)
+    @param manifest (dict)
+    @param summary (list)
+    @param daily (list)
+    """
     payload = json.dumps({"manifest": manifest, "summary": summary, "daily": daily},
                          ensure_ascii=False, allow_nan=False).replace("<", "\\u003c")
     path.write_text(_HTML.replace("__REPORT_DATA__", payload), encoding="utf-8")

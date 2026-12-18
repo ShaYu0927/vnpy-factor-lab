@@ -40,13 +40,15 @@ class AlphaSample:
 
     def __getattr__(self, name: str) -> float | str | bool:
         """
-        允许通过属性形式读取 features 中的因子
+        @brief 允许通过属性形式读取 features 中的因子
         Args:
             name: 因子名称
         Returns:
             对应的因子值
         Raises:
             AttributeError: features 中不存在该因子
+
+        @param name (str)
         """
         try:
             return self.features[name]
@@ -63,11 +65,21 @@ class AlphaSampleCache:
     """
 
     def __init__(self, maxlen: int = 30_000) -> None:
+        """
+        @brief 初始化按股票分组的定长样本缓存。
+
+        @param maxlen (int)
+        """
         self._samples: dict[str, deque[AlphaSample]] = defaultdict(
             lambda: deque(maxlen=maxlen)
         )
 
     def add(self, sample: AlphaSample) -> None:
+        """
+        @brief 添加样本或覆盖同一时点的最新记录。
+
+        @param sample (AlphaSample)
+        """
         samples = self._samples[sample.symbol]
         if samples and samples[-1].datetime == sample.datetime:
             samples[-1] = sample
@@ -75,18 +87,35 @@ class AlphaSampleCache:
             samples.append(sample)
 
     def get_latest(self, symbol: str) -> AlphaSample | None:
+        """
+        @brief 取指定股票最新的因子样本。
+
+        @param symbol (str)
+        """
         samples = self._samples.get(symbol)
         return samples[-1] if samples else None
 
     def get_recent(self, symbol: str, count: int) -> list[AlphaSample]:
+        """
+        @brief 取指定股票最近的若干因子样本。
+
+        @param symbol (str)
+        @param count (int)
+        """
         return (
             list(self._samples.get(symbol, ()))[-max(count, 0) :] if count > 0 else []
         )
 
     def symbols(self) -> list[str]:
+        """
+        @brief 列出当前有缓存的股票。
+        """
         return list(self._samples)
 
     def clear_all(self) -> None:
+        """
+        @brief 清空全部股票的缓存样本。
+        """
         self._samples.clear()
 
 
@@ -109,6 +138,11 @@ class AlphaEngine:
     """
 
     def __init__(self, definitions: Sequence[AlphaDefinition | Alpha]) -> None:
+        """
+        @brief 初始化公式定义及其表达式编译执行环境。
+
+        @param definitions (Sequence[AlphaDefinition | Alpha])
+        """
         names = [item.name for item in definitions]
         if len(names) != len(set(names)):
             raise ValueError("alpha names must be unique")
@@ -138,7 +172,7 @@ class AlphaEngine:
     @property
     def min_bars(self) -> int:
         """
-        返回计算全部 Alpha 至少需要准备的历史K线数量。
+        @brief 返回计算全部 Alpha 至少需要准备的历史K线数量。
 
         取所有因子 lookback 的最大值。例如因子分别需要5、20、60根K线
         则整个引擎至少需要准备60根K线。
@@ -160,6 +194,9 @@ class AlphaEngine:
 
     @property
     def requires_cross_section(self) -> bool:
+        """
+        @brief 判断已启用的因子中是否需要横截面数据。
+        """
         return any(item.uses_cross_section for item in self.definitions)
 
     """
@@ -177,22 +214,34 @@ class AlphaEngine:
     """
 
     def calculate(self, frame: pl.DataFrame) -> pl.DataFrame:
+        """
+        @brief 执行因子计算并返回带行情字段的计算结果。
+
+        @param frame (pl.DataFrame)
+        """
         return self.calculate_factors(MarketFrame(frame)).frame
 
     def calculate_factors(self, market: MarketFrame) -> FactorFrame:
-        """Calculate factors through the shared market and factor contracts."""
+        """
+        @brief Calculate factors through the shared market and factor contracts.
+
+        @param market (MarketFrame)
+        """
         if not isinstance(market, MarketFrame):
             raise TypeError("market must be a MarketFrame")
         return FactorFrame(self._calculate_normalized(market.frame))
 
     def calculate_parallel(self, frame: pl.DataFrame, *, workers: int = 1) -> pl.DataFrame:
         """
-        Run formula groups concurrently against the same complete market table.
+        @brief Run formula groups concurrently against the same complete market table.
 
         Each group retains all dates and symbols, including for nested time-series
         and cross-sectional expressions. Threads share columnar input buffers;
         Polars executes the native work. One worker keeps the shared expression
         plan intact and still uses Polars' native thread pool.
+
+        @param frame (pl.DataFrame)
+        @param workers (int)
         """
         if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
             raise ValueError("workers must be a positive integer")
@@ -224,6 +273,11 @@ class AlphaEngine:
         ).frame
 
     def _calculate_normalized(self, source: pl.DataFrame) -> pl.DataFrame:
+        """
+        @brief 在已规范化的行情上执行编译后的因子公式。
+
+        @param source (pl.DataFrame)
+        """
         batch = self._compiled_batch
         result = (
             PolarsExecutor.run_batch(source, batch)
@@ -259,7 +313,13 @@ class AlphaEngine:
         *,
         optional_names: Sequence[str] = (),
     ) -> list[AlphaSample]:
-        """Optional research candidates contribute finite values without blocking required factors."""
+        """
+        @brief Optional research candidates contribute finite values without blocking required factors.
+
+        @param frame (pl.DataFrame)
+        @param at (datetime | None)
+        @param optional_names (Sequence[str])
+        """
         names = [item.name for item in self.definitions]
         if set(optional_names) - set(names):
             raise ValueError("optional alpha names must be registered definitions")
@@ -293,6 +353,15 @@ class AlphaEngine:
         at: datetime | None,
         optional_names: Sequence[str] = (),
     ) -> list[AlphaSample]:
+        """
+        @brief 从每只股票最新的因子行构建样本。
+
+        @param source (pl.DataFrame)
+        @param calculated (pl.DataFrame)
+        @param names (Sequence[str])
+        @param at (datetime | None)
+        @param optional_names (Sequence[str])
+        """
         if at is None:
             latest = calculated.group_by("vt_symbol").agg(
                 pl.all().sort_by("datetime").last()
@@ -337,6 +406,11 @@ class AlphaEngine:
     """
 
     def from_bars(self, bars_by_symbol: Mapping[str, Iterable[Any]]) -> pl.DataFrame:
+        """
+        @brief 将行情对象整理成统一行情表。
+
+        @param bars_by_symbol (Mapping[str, Iterable[Any]])
+        """
         rows = []
         for symbol, bars in bars_by_symbol.items():
             for bar in bars:
@@ -385,6 +459,11 @@ class AlphaEngine:
         FactorObservation 列表
     """
     def to_observations(self, samples: Sequence[AlphaSample]):
+        """
+        @brief 将因子计算表转换为逐股逐日的因子样本。
+
+        @param samples (Sequence[AlphaSample])
+        """
         from .modeling.modeling_schema import FactorObservation
 
         return [
@@ -415,6 +494,11 @@ class AlphaEngine:
 
     @staticmethod
     def _normalize_frame(frame: pl.DataFrame) -> pl.DataFrame:
+        """
+        @brief 规范化因子计算所用的行情列和键。
+
+        @param frame (pl.DataFrame)
+        """
         return MarketFrame(frame).frame
 
     """
@@ -434,6 +518,13 @@ class AlphaEngine:
 
 
 def _bar_value(bar: Any, *names: str, required: bool = True) -> Any:
+    """
+    @brief 按字段别名从行情对象中取值。
+
+    @param bar (Any)
+    @param names (str)
+    @param required (bool)
+    """
     for name in names:
         value = bar.get(name) if isinstance(bar, Mapping) else getattr(bar, name, None)
         if value is not None:
@@ -444,4 +535,9 @@ def _bar_value(bar: Any, *names: str, required: bool = True) -> Any:
 
 
 def _to_date(value: datetime) -> date:
+    """
+    @brief 将支持的时间值转换为交易日期。
+
+    @param value (datetime)
+    """
     return value.date()

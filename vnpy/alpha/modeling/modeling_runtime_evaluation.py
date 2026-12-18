@@ -31,10 +31,15 @@ from .modeling_evaluation_config import FactorEvaluationConfig
 def build_forward_labels(
     prices: pd.DataFrame, periods: tuple[int, ...], entry_offset: int
 ) -> pd.DataFrame:
-    """Use the shared observed session calendar; never fill a missing stock price.
+    """
+    @brief Use the shared observed session calendar; never fill a missing stock price.
 
     At signal session t: buy close[t+entry_offset], sell close[t+entry_offset+p].
     Preserve both endpoint dates so train labels can be purged at the split.
+
+    @param prices (pd.DataFrame)
+    @param periods (tuple[int, ...])
+    @param entry_offset (int)
     """
     if not prices.index.is_unique or not prices.columns.is_unique:
         raise ValueError("price dates and symbols must be unique")
@@ -62,6 +67,12 @@ def build_forward_labels(
 
 
 def _json(path: Path, data) -> None:
+    """
+    @brief 将因子评价的结构化产物写入 JSON 文件。
+
+    @param path (Path)
+    @param data (object)
+    """
     path.write_text(
         json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
         encoding="utf-8",
@@ -69,6 +80,11 @@ def _json(path: Path, data) -> None:
 
 
 def _number(value):
+    """
+    @brief 将有限统计值转为浮点数，缺失或非有限值返回 None。
+
+    @param value (int | float | np.number | None)
+    """
     return float(value) if pd.notna(value) and np.isfinite(value) else None
 
 
@@ -81,7 +97,16 @@ def evaluate_frames(
     context: dict | None = None,
     split: SessionSplit | None = None,
 ) -> dict:
-    """Write per-factor, per-horizon, train/holdout diagnostics; do not select factors."""
+    """
+    @brief Write per-factor, per-horizon, train/holdout diagnostics; do not select factors.
+
+    @param market (pl.DataFrame)
+    @param factors (pl.DataFrame)
+    @param definitions (list[dict])
+    @param config (FactorEvaluationConfig)
+    @param context (dict | None)
+    @param split (SessionSplit | None)
+    """
     market_contract = MarketFrame(market)
     factor_contract = FactorFrame(factors)
     factor_contract.require_market_keys(market_contract)
@@ -399,7 +424,15 @@ def evaluate_frames(
 
 
 def run_factor_evaluation(runtime, options, engine, definitions, *, snapshot=None):
-    """Batch-recompute each formula independently of strategy sample filtering."""
+    """
+    @brief Batch-recompute each formula independently of strategy sample filtering.
+
+    @param runtime (RuntimeConfig)
+    @param options (FactorEvaluationConfig)
+    @param engine (AlphaEngine)
+    @param definitions (Sequence[dict])
+    @param snapshot (Mapping[str, Any] | None)
+    """
     if snapshot is not None:
         paths = sorted(Path(snapshot["root"]).glob("????-??-??.parquet"))
         market = pl.concat(

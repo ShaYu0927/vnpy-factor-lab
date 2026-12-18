@@ -16,6 +16,11 @@ class RealtimeFactorModule(BaseModule):
     """
 
     def handle(self, event: EngineEvent) -> None:
+        """
+        @brief 接收行情或截面完成事件，调度因子计算。
+
+        @param event (EngineEvent)
+        """
         if event.event_type != EventType.BAR:
             return
 
@@ -46,6 +51,11 @@ class RealtimeFactorModule(BaseModule):
             self._publish_sample(event, sample, result)
 
     def _record_pool_state(self, service: RealtimeAlphaService) -> None:
+        """
+        @brief 保存冻结因子池最近一次计算的状态。
+
+        @param service (RealtimeAlphaService)
+        """
         if service.factor_pool is None:
             return
         self.set_state("pool_counts", dict(service.pool_counts))
@@ -57,6 +67,13 @@ class RealtimeFactorModule(BaseModule):
             logger.warning("factor pool skipped cross section: %s", service.pool_status)
 
     def _publish_sample(self, event, sample, result) -> None:
+        """
+        @brief 将已计算的因子样本发布给目标模块。
+
+        @param event (EngineEvent)
+        @param sample (AlphaSample)
+        @param result (FactorBatchResult | None)
+        """
         self.set_state("sample_count", self.get_state("sample_count", 0) + 1)
         self.set_state("latest_sample", sample)
         self.set_state("latest_symbol", sample.symbol)
@@ -95,7 +112,9 @@ class RealtimeFactorModule(BaseModule):
 
     @property
     def event_targets(self) -> tuple[str, ...]:
-        """Resolve factor consumers while retaining strategy_module compatibility."""
+        """
+        @brief Resolve factor consumers while retaining strategy_module compatibility.
+        """
         configured = self.get_config("factor_targets")
         if configured is None:
             configured = [self.get_config("strategy_module", "strategy")]
@@ -110,6 +129,9 @@ class RealtimeFactorModule(BaseModule):
 
     @property
     def factor_service(self) -> RealtimeAlphaService:
+        """
+        @brief 从模块上下文取得实时因子服务。
+        """
         service = self.get_object("factor_service")
         if service is not None:
             return service
@@ -150,6 +172,13 @@ class RealtimeFactorModule(BaseModule):
         return service
 
     def _print_factor_event(self, sample, factor_result, event_count: int) -> None:
+        """
+        @brief 以便于检查的格式输出因子事件。
+
+        @param sample (AlphaSample)
+        @param factor_result (FactorBatchResult | None)
+        @param event_count (int)
+        """
         errors = getattr(factor_result, "errors", []) or []
         factor_values = []
 

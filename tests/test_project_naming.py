@@ -8,6 +8,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_source_modules_use_directory_prefixes() -> None:
+    """
+    @brief 验证项目源码模块采用目录前缀。
+    """
     invalid = []
     for directory, directories, filenames in os.walk(PROJECT_ROOT / "vnpy"):
         directories[:] = [
@@ -27,6 +30,9 @@ def test_source_modules_use_directory_prefixes() -> None:
 
 
 def test_configuration_and_frontend_sources_use_directory_prefixes() -> None:
+    """
+    @brief 验证配置及前端源码遵守目录前缀约定。
+    """
     paths = list((PROJECT_ROOT / "config").glob("*.json"))
     paths.extend((PROJECT_ROOT / "web" / "src").glob("*.js"))
     paths.extend((PROJECT_ROOT / "web" / "src").glob("*.css"))

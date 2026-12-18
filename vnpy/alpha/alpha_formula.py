@@ -7,7 +7,11 @@ from vnpy.alpha.expression.expression_node import Node
 
 
 def enabled_alpha_records(raw: object) -> list[dict]:
-    """Return active definitions, allowing drafts to remain in the config."""
+    """
+    @brief Return active definitions, allowing drafts to remain in the config.
+
+    @param raw (object)
+    """
     if not isinstance(raw, list) or any(not isinstance(item, dict) for item in raw):
         raise ValueError("alphas must be a list of name/formula objects")
     active = []
@@ -28,6 +32,9 @@ class Alpha:
     formula: str
 
     def __post_init__(self) -> None:
+        """
+        @brief 解析因子公式并保存后续计算所需的表达式。
+        """
         if not isinstance(self.name, str) or not self.name.isidentifier():
             raise ValueError("alpha name must be a valid identifier")
         if self.name in {"datetime", "vt_symbol"}:
@@ -36,5 +43,7 @@ class Alpha:
             raise ValueError("alpha formula must be a non-empty string")
 
     def parse(self) -> Node:
-        """Parse the formula without changing the definition."""
+        """
+        @brief Parse the formula without changing the definition.
+        """
         return ExpressionParser().parse(self.formula)

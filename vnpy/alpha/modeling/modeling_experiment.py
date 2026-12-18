@@ -20,7 +20,18 @@ from .modeling_output import save_training
 
 
 def _json(path: Path, payload):
+    """
+    @brief 将训练结果转换为可写入 JSON 的值。
+
+    @param path (Path)
+    @param payload (dict)
+    """
     def clean(value):
+        """
+        @brief 递归清理 JSON 内容中的非有限浮点值。
+
+        @param value (object)
+        """
         if isinstance(value, dict):
             return {str(key): clean(item) for key, item in value.items()}
         if isinstance(value, (list, tuple)):
@@ -37,6 +48,14 @@ def _json(path: Path, payload):
 
 
 def _market(engine, path, settings, context):
+    """
+    @brief 从配置文件或行情源加载实验所用的行情表。
+
+    @param engine (ModuleEngine)
+    @param path (Path)
+    @param settings (Mapping[str, Any])
+    @param context (dict[str, Any])
+    """
     if "file" in settings:
         source = (path.parent / Path(settings["file"]).expanduser()).resolve()
         context["market_file"] = str(source)
@@ -47,6 +66,16 @@ def _market(engine, path, settings, context):
 
 
 def _factors(base, settings, pool_path, market, output, context):
+    """
+    @brief 读取预计算因子表或根据冻结因子池计算因子。
+
+    @param base (Path)
+    @param settings (Mapping[str, Any])
+    @param pool_path (str | Path | None)
+    @param market (pl.DataFrame)
+    @param output (Path)
+    @param context (dict[str, Any])
+    """
     selected = pool_path or settings.get("pool")
     if selected:
         source = (base / Path(selected).expanduser()).resolve()
@@ -63,6 +92,16 @@ def _factors(base, settings, pool_path, market, output, context):
 
 
 def _train(engine, path, config, pool_path, output, context):
+    """
+    @brief 调用共享模型事件流程并保存训练产物。
+
+    @param engine (ModuleEngine)
+    @param path (Path)
+    @param config (dict[str, Any])
+    @param pool_path (str | Path | None)
+    @param output (Path)
+    @param context (dict[str, Any])
+    """
     market = _market(engine, path, config.get("market", {}), context)
     factors, boundary = _factors(path.parent, config.get("factors", {}), pool_path, market, output, context)
     register_model_module(engine, config)
@@ -93,6 +132,14 @@ def run_experiment(
     model_name: str | None = None,
     output_root: str | Path | None = None,
 ) -> Path:
+    """
+    @brief 运行一次独立模型实验并记录其状态及输出。
+
+    @param config_path (str | Path)
+    @param pool_path (str | Path | None)
+    @param model_name (str | None)
+    @param output_root (str | Path | None)
+    """
     path = Path(config_path).expanduser().resolve()
     document = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(document, dict):
@@ -127,6 +174,9 @@ def run_experiment(
 
 
 def main():
+    """
+    @brief 解析命令行参数并启动多因子模型实验。
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default=str(DEFAULT_RUNTIME_CONFIG))
     parser.add_argument("--pool", help="Existing pool.json; no factor search is run")

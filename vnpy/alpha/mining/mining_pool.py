@@ -21,6 +21,9 @@ class PoolConfig:
     min_improvement: float = 1e-6  # 新组合的平均每日 IC 必须超过旧组合至少这个幅度，才允许更新。
 
     def __post_init__(self) -> None:
+        """
+        @brief 检查协同因子池容量和筛选阈值。
+        """
         if isinstance(self.capacity, bool) or not isinstance(self.capacity, int) or self.capacity < 1:
             raise ValueError("pool capacity must be a positive integer")
         for name in ("ridge", "min_improvement"):
@@ -45,7 +48,9 @@ class PoolProposal:
 
     @property
     def improvement(self) -> float:
-        """试算方案相对于原组合的平均每日 IC 改善量"""
+        """
+        @brief 试算方案相对于原组合的平均每日 IC 改善量
+        """
         return self.metrics.mean_ic - self.baseline.mean_ic
 
 
@@ -62,6 +67,12 @@ class SynergisticAlphaPool:
     """
 
     def __init__(self, calculator: VnpyAlphaCalculator, config: PoolConfig | None = None) -> None:
+        """
+        @brief 初始化协同因子池及当前组合状态。
+
+        @param calculator (VnpyAlphaCalculator)
+        @param config (PoolConfig | None)
+        """
         self.calculator, self.config = calculator, config or PoolConfig()
 
         # 初始组合池为空，成员与权重按位置一一对应
@@ -79,6 +90,11 @@ class SynergisticAlphaPool:
     """在固定训练样本上，为指定的一组因子拟合权重并计算指标"""
     def _fit(self, alphas: tuple[Alpha, ...]) -> tuple[tuple[float, ...], PoolMetrics]:
 
+        """
+        @brief 为候选组成的因子池拟合组合权重。
+
+        @param alphas (tuple[Alpha, ...])
+        """
         # 每个因子产生一列样本值，按列拼成矩阵 X。
         # 若有 N 条样本、K 个因子，则 X 的形状为 (N, K)。
         # 样本对齐、标准化与有效性检查由 calculator 负责。
@@ -100,7 +116,11 @@ class SynergisticAlphaPool:
         return tuple(float(w) for w in weights), self.calculator.metrics(x @ weights)
 
     def propose(self, alpha: Alpha) -> PoolProposal:
-        """尝试加入候选因子，返回试算方案，不直接修改当前组合"""
+        """
+        @brief 尝试加入候选因子，返回试算方案，不直接修改当前组合
+
+        @param alpha (Alpha)
+        """
 
         # 根据表达树生成指纹，检查与现有成员是否结构重复。
         key = tree_fingerprint(alpha.parse())
@@ -132,7 +152,11 @@ class SynergisticAlphaPool:
         )
 
     def commit(self, proposal: PoolProposal) -> None:
-        """正式提交已通过接纳判断的方案，更新组合池。"""
+        """
+        @brief 正式提交已通过接纳判断的方案，更新组合池。
+
+        @param proposal (PoolProposal)
+        """
         if proposal.owner is not self._owner or proposal.version != self.version:
             raise ValueError("proposal belongs to another pool or a stale pool version")
         if not proposal.accepted:
@@ -142,7 +166,11 @@ class SynergisticAlphaPool:
         self.version += 1
 
     def try_add(self, alpha: Alpha) -> dict:
-        """尝试加入因子，自动提交通过的方案，并记录本次结果"""
+        """
+        @brief 尝试加入因子，自动提交通过的方案，并记录本次结果
+
+        @param alpha (Alpha)
+        """
         before = self.metrics.mean_ic
 
         # 保存候选身份和尝试前的版本
@@ -161,6 +189,9 @@ class SynergisticAlphaPool:
         return dict(record)
 
     def to_dict(self) -> dict:
+        """
+        @brief 将当前池的公式、权重和样本信息整理为快照字典。
+        """
         return {
             "schema_version": 1, "mode": "ga_candidate_pool_selection",
             "inference_ready": bool(self.alphas),

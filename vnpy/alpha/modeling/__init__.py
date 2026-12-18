@@ -73,7 +73,11 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
-    """Load reporting dependencies only when a caller requests them."""
+    """
+    @brief Load reporting dependencies only when a caller requests them.
+
+    @param name (str)
+    """
     if name in {"AlphalensEvaluator", "AlphalensReport"}:
         module = ".modeling_alphalens_evaluator"
     elif name in {"PredictionEvaluation", "RegressionEvaluator", "evaluate_predictions"}:
@@ -86,4 +90,7 @@ def __getattr__(name: str) -> Any:
 
 
 def __dir__() -> list[str]:
+    """
+    @brief 列出建模包公开的名称供 dir 查询。
+    """
     return sorted(set(globals()) | set(__all__))

@@ -10,6 +10,9 @@ from vnpy.event.event_event import EngineEvent, EventType
 
 
 def test_frame_request_trains_configured_model_and_returns_event():
+    """
+    @brief 验证表格请求会训练配置指定的模型并通过事件回复。
+    """
     engine = ModuleEngine()
     factors, market = model_frames()
     try:
@@ -34,6 +37,9 @@ def test_frame_request_trains_configured_model_and_returns_event():
 
 
 def test_failure_event_correlates_and_requester_sees_cause():
+    """
+    @brief 验证失败事件保留请求标识和异常原因。
+    """
     engine = ModuleEngine()
     factors, market = model_frames()
     try:
@@ -52,6 +58,9 @@ def test_failure_event_correlates_and_requester_sees_cause():
 
 
 def test_model_module_sends_correlated_failure_event():
+    """
+    @brief 验证模型模块为失败请求发送可关联的异常事件。
+    """
     engine = ModuleEngine()
     replies = Queue()
     try:
@@ -68,6 +77,12 @@ def test_model_module_sends_correlated_failure_event():
 
 
 def test_history_batch_runs_model_via_events_and_saves_artifact(tmp_path, monkeypatch):
+    """
+    @brief 验证历史批次通过事件训练模型并保存产物。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     from types import SimpleNamespace
     from pathlib import Path
     import polars as pl
@@ -91,6 +106,12 @@ def test_history_batch_runs_model_via_events_and_saves_artifact(tmp_path, monkey
         posted = []
         original_post = engine.post_event
         def record_event(target, event):
+            """
+            @brief 捕获历史批次向模型工作模块投递的事件。
+
+            @param target (str)
+            @param event (EngineEvent)
+            """
             posted.append((target, event.event_type, event.source))
             return original_post(target, event)
         monkeypatch.setattr(engine, "post_event", record_event)
@@ -111,6 +132,9 @@ def test_history_batch_runs_model_via_events_and_saves_artifact(tmp_path, monkey
 
 
 def test_factor_selection_boundary_reaches_model_worker():
+    """
+    @brief 验证因子筛选日期边界传给模型工作模块。
+    """
     engine = ModuleEngine()
     factors, market = model_frames()
     try:
@@ -129,6 +153,11 @@ def test_factor_selection_boundary_reaches_model_worker():
 
 
 def test_runtime_rejects_unsupported_event_model_source(tmp_path):
+    """
+    @brief 验证运行时拒绝不支持的模型事件来源。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    """
     from vnpy.app.app_runtime import ApplicationRuntime
     from vnpy.config.config_runtime_config import ParquetConfig, RuntimeConfig, RunMode
 
@@ -140,6 +169,12 @@ def test_runtime_rejects_unsupported_event_model_source(tmp_path):
 
 
 def test_application_starts_model_before_factor_calculation(tmp_path, monkeypatch):
+    """
+    @brief 验证历史因子计算启动前模型工作模块已就绪。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     from pathlib import Path
     from types import SimpleNamespace
     from vnpy.app.app_runtime import ApplicationRuntime
@@ -163,12 +198,24 @@ def test_application_starts_model_before_factor_calculation(tmp_path, monkeypatc
         posted = []
         original_post = application.module_engine.post_event
         def record_event(target, event):
+            """
+            @brief 记录应用各阶段提交的模型事件。
+
+            @param target (str)
+            @param event (EngineEvent)
+            """
             if event.event_type == EventType.FACTOR_BATCH_READY:
                 assert event.get("factors") is factors
             posted.append((target, event.event_type, event.source))
             return original_post(target, event)
         monkeypatch.setattr(application.module_engine, "post_event", record_event)
         def calculate(frame, workers):
+            """
+            @brief 记录因子计算开始时模型模块的状态。
+
+            @param frame (pl.DataFrame)
+            @param workers (int)
+            """
             assert current_thread().name == "Module-factor_batch"
             assert application.module_engine.is_module_started("model")
             assert application.module_engine.get_context("model").get_state("latest_result") is None
@@ -187,8 +234,19 @@ def test_application_starts_model_before_factor_calculation(tmp_path, monkeypatc
 
 
 def test_factor_batch_failure_returns_to_runtime(monkeypatch):
+    """
+    @brief 验证历史因子批次计算失败会反馈给运行时。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     from vnpy.factor.factor_history_batch_module import run_batch_via_events
     def fail(*args, **kwargs):
+        """
+        @brief 模拟历史因子批次计算失败。
+
+        @param args (Any) 可变位置参数。
+        @param kwargs (Any) 可变关键字参数。
+        """
         raise ValueError("factor calculation failed")
     monkeypatch.setattr("vnpy.factor.factor_history_batch_module.run_history_batch", fail)
     from types import SimpleNamespace

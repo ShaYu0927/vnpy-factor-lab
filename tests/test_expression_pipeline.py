@@ -12,6 +12,9 @@ from vnpy.alpha.expression.expression_parser import ExpressionParser
 
 
 def market_frame() -> pl.DataFrame:
+    """
+    @brief 构造用于计算时序和横截面公式的样本行情。
+    """
     return pl.DataFrame({
         "datetime": [datetime(2026, 1, day) for day in (1, 2, 3) for _ in range(2)],
         "vt_symbol": ["A", "B"] * 3,
@@ -20,6 +23,9 @@ def market_frame() -> pl.DataFrame:
 
 
 def test_nested_formula_from_tree_to_market_values() -> None:
+    """
+    @brief 验证嵌套表达式从语法树执行到行情因子值。
+    """
     formula = "ts_mean(close / ts_delay(close, 1) - 1, 2)"
     tree = ExpressionParser().parse(formula)
     analysis = ExpressionAnalyzer().analyze(tree, set(market_frame().columns))
@@ -42,6 +48,9 @@ def test_nested_formula_from_tree_to_market_values() -> None:
 
 
 def test_cross_section_formula_uses_each_dates_complete_market() -> None:
+    """
+    @brief 验证横截面公式使用每个交易日的完整市场数据。
+    """
     formula = "cs_rank(ts_mean(close, 2))"
     tree = ExpressionParser().parse(formula)
     analysis = ExpressionAnalyzer().analyze(tree)
@@ -63,5 +72,10 @@ def test_cross_section_formula_uses_each_dates_complete_market() -> None:
     "unknown_operator(close)",
 ])
 def test_invalid_formula_is_rejected_before_execution(formula: str) -> None:
+    """
+    @brief 验证无效公式在执行前被拒绝。
+
+    @param formula (str)
+    """
     with pytest.raises((TypeError, ValueError)):
         AlphaEngine([Alpha(name="invalid", formula=formula)])

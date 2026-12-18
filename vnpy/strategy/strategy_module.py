@@ -16,6 +16,11 @@ class StrategyEngineModule(BaseModule):
     """
 
     def handle(self, event: EngineEvent) -> None:
+        """
+        @brief 将接收到的事件转交策略引擎处理。
+
+        @param event (EngineEvent)
+        """
         engine = self.strategy_engine
 
         if event.event_type == EventType.STOP:
@@ -36,6 +41,9 @@ class StrategyEngineModule(BaseModule):
 
     @property
     def strategy_engine(self) -> StrategyEngine:
+        """
+        @brief 获取当前模块使用的策略引擎。
+        """
         engine = self.get_object("strategy_engine")
         if engine is not None:
             return engine
@@ -51,6 +59,11 @@ class StrategyEngineModule(BaseModule):
         return engine
 
     def _load_configured_strategies(self, engine: StrategyEngine) -> None:
+        """
+        @brief 读取并加载运行配置中声明的策略。
+
+        @param engine (StrategyEngine)
+        """
         strategies = self.get_config("strategies", [])
 
         for config in strategies:
@@ -61,6 +74,12 @@ class StrategyEngineModule(BaseModule):
         engine: StrategyEngine,
         config: dict[str, Any],
     ) -> None:
+        """
+        @brief 从单条策略配置构造并注册策略实例。
+
+        @param engine (StrategyEngine)
+        @param config (dict[str, Any])
+        """
         strategy_name = config["name"]
         strategy_class = config["class"]
         symbols = config.get("symbols", [])

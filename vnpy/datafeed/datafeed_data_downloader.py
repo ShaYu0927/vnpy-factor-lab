@@ -7,6 +7,17 @@ import polars as pl
 
 
 def load_downloader_frame(root: Path, start: datetime, end: datetime, symbols, markets, skip_zero_volume: bool, skip_invalid_ohlc: bool) -> pl.DataFrame:
+    """
+    @brief 将指定范围内的下载器日线文件读为统一行情表。
+
+    @param root (Path)
+    @param start (datetime)
+    @param end (datetime)
+    @param symbols (str | Iterable[str] | None)
+    @param markets (str | Iterable[str] | None)
+    @param skip_zero_volume (bool)
+    @param skip_invalid_ohlc (bool)
+    """
     from vnpy.datafeed.datafeed_data_parquet_feed import ParquetDataFeed
 
     requested = ParquetDataFeed._normalize_values(symbols)

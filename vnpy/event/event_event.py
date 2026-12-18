@@ -78,25 +78,32 @@ class EngineEvent:
 
     def is_type(self, event_type: EventType) -> bool:
         """
-        判断事件类型
+        @brief 判断事件类型
+
+        @param event_type (EventType)
         """
         return self.event_type == event_type
 
     def get(self, key: str, default: Optional[Any] = None) -> Any:
         """
-        从事件数据里取字段
+        @brief 从事件数据里取字段
+
+        @param key (str)
+        @param default (Optional[Any])
         """
         return self.data.get(key, default)
 
     def set_target(self, target: str) -> None:
         """
-        设置事件目标模块
+        @brief 设置事件目标模块
+
+        @param target (str)
         """
         self.target = target
 
     def to_dict(self) -> Dict[str, Any]:
         """
-        转成字典，方便打印、日志、序列化
+        @brief 转成字典，方便打印、日志、序列化
         """
         return {
             "event_id": self.event_id,

@@ -10,6 +10,9 @@ import polars as pl
 
 
 def main() -> None:
+    """
+    @brief 解析股票池生成参数并扫描本地日线文件。
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="config/config_runtime.json")
     parser.add_argument("--names", required=True, help="Downloader symbols.parquet")

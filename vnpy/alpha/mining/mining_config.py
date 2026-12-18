@@ -12,6 +12,12 @@ from vnpy.alpha.expression.expression_operator import OperatorCategory, create_d
 
 
 def positive_int(name: str, value: int) -> None:
+    """
+    @brief 检查配置值是否为正整数，非法时抛出异常。
+
+    @param name (str)
+    @param value (int)
+    """
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise ValueError(f"{name} must be a positive integer")
 
@@ -31,6 +37,9 @@ class SearchSpace:
     max_lookback: int = 60
 
     def __post_init__(self) -> None:
+        """
+        @brief 校验表达式生成使用的字段、算子和树结构约束。
+        """
         for name in ("fields", "operators", "constants", "windows"):
             values = getattr(self, name)
             if not isinstance(values, (list, tuple)):
@@ -81,6 +90,9 @@ class ExpressionIterationConfig:
     output_root: str = "data/alpha_mining"
 
     def __post_init__(self) -> None:
+        """
+        @brief 校验表达式批次、生成预算及输出配置。
+        """
         if not isinstance(self.search_space, SearchSpace):
             raise ValueError("search_space must be a SearchSpace")
         if isinstance(self.seed, bool) or not isinstance(self.seed, int):
@@ -92,14 +104,23 @@ class ExpressionIterationConfig:
 
 
 def load_iteration_config(path: str | Path) -> ExpressionIterationConfig:
-    """Resolve output_root relative to the configuration file, independent of the IDE cwd."""
+    """
+    @brief Resolve output_root relative to the configuration file, independent of the IDE cwd.
+
+    @param path (str | Path)
+    """
     path = Path(path).expanduser().resolve()
     raw = json.loads(path.read_text(encoding="utf-8"))
     return parse_iteration_config(raw, path.parent)
 
 
 def parse_iteration_config(raw: dict, base_dir: str | Path) -> ExpressionIterationConfig:
-    """Validate expression-generation settings and resolve output paths."""
+    """
+    @brief Validate expression-generation settings and resolve output paths.
+
+    @param raw (dict)
+    @param base_dir (str | Path)
+    """
     if not isinstance(raw, dict):
         raise ValueError("iteration config must be an object")
     raw = dict(raw)
@@ -117,7 +138,12 @@ def parse_iteration_config(raw: dict, base_dir: str | Path) -> ExpressionIterati
 
 
 def runtime_iteration_config(raw: object, base_dir: str | Path) -> ExpressionIterationConfig | None:
-    """Runtime opt-in: absent/disabled settings preserve the fixed-alpha workflow."""
+    """
+    @brief Runtime opt-in: absent/disabled settings preserve the fixed-alpha workflow.
+
+    @param raw (object)
+    @param base_dir (str | Path)
+    """
     if not isinstance(raw, dict):
         raise ValueError("expression_iteration must be an object")
     enabled = raw.get("enabled", False)

@@ -34,7 +34,12 @@ class PolarsCompiler:
     """使用完整滚动窗口:Std 使用总体标准差(ddof=0)"""
 
     def compile(self, tree: Node, available_fields: set[str] | None = None,) -> CompiledExpression:
-        """编译单棵表达树，返回最终表达式、中间阶段和分析结果"""
+        """
+        @brief 编译单棵表达树，返回最终表达式、中间阶段和分析结果
+
+        @param tree (Node)
+        @param available_fields (set[str] | None)
+        """
         analysis = ExpressionAnalyzer().analyze(tree, available_fields)
 
         # 复用批量编译逻辑，使用固定名称 data 取得编译结果。
@@ -42,7 +47,12 @@ class PolarsCompiler:
         return CompiledExpression(batch.expressions["data"], batch.stages, analysis)
 
     def compile_many(self, trees: Mapping[str, Node], available_fields: set[str] | None = None,) -> CompiledBatch:
-        """编译多棵表达树，并复用相同的窗口子表达式。"""
+        """
+        @brief 编译多棵表达树，并复用相同的窗口子表达式。
+
+        @param trees (Mapping[str, Node])
+        @param available_fields (set[str] | None)
+        """
         # 分析所有表达树，汇总它们依赖的原始字段。
         fields = frozenset().union(
             *(
@@ -58,7 +68,11 @@ class PolarsCompiler:
         used_names = set(fields) | set(trees) | {"datetime", "vt_symbol"}
 
         def materialize(expression: pl.Expr) -> pl.Expr:
-            """将窗口表达式保存为中间阶段，并返回对中间列的引用。"""
+            """
+            @brief 将窗口表达式保存为中间阶段，并返回对中间列的引用。
+
+            @param expression (pl.Expr)
+            """
             index = len(stages)
             name = f"__alpha_stage_{index}"
 
@@ -72,7 +86,11 @@ class PolarsCompiler:
 
         @lru_cache(maxsize=None)
         def visit(node: Node) -> pl.Expr:
-            """递归遍历表达树，将当前节点转换为 Polars 表达式。"""
+            """
+            @brief 递归遍历表达树，将当前节点转换为 Polars 表达式。
+
+            @param node (Node)
+            """
             if isinstance(node, FieldNode):
                 # 字段统一转为 Float64，并将 NaN 转为 null。
                 return pl.col(node.name).cast(pl.Float64).fill_nan(None)

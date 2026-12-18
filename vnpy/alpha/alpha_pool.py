@@ -40,10 +40,20 @@ class FrozenAlphaPool:
 
     @classmethod
     def load(cls, path: str | Path) -> FrozenAlphaPool:
+        """
+        @brief 从磁盘读取并校验冻结因子池。
+
+        @param path (str | Path)
+        """
         return cls.from_bytes(Path(path).expanduser().read_bytes())
 
     @classmethod
     def from_bytes(cls, raw: bytes) -> FrozenAlphaPool:
+        """
+        @brief 解析因子池快照字节并构建冻结对象。
+
+        @param raw (bytes)
+        """
         payload = json.loads(raw)
         if not isinstance(payload, dict) or type(payload.get("schema_version")) is not int or payload["schema_version"] != 1:
             raise ValueError("factor pool requires schema_version=1")
@@ -86,15 +96,25 @@ class FrozenAlphaPool:
 
     @property
     def identifier(self) -> str:
+        """
+        @brief 返回冻结池的标识。
+        """
         return sha256(self.snapshot).hexdigest()
 
     @property
     def train_end_exclusive(self) -> str:
-        """保留原始时区，防止调用方覆盖筛选边界。"""
+        """
+        @brief 保留原始时区，防止调用方覆盖筛选边界。
+        """
         return json.loads(self.snapshot)["sample"]["train_end_exclusive"]
 
     def filter_warmup(self, factors: pl.DataFrame, market: pl.DataFrame) -> pl.DataFrame:
-        """训练时保留每个成员列，使用与筛选阶段相同的逐股预热长度。"""
+        """
+        @brief 训练时保留每个成员列，使用与筛选阶段相同的逐股预热长度。
+
+        @param factors (pl.DataFrame)
+        @param market (pl.DataFrame)
+        """
         keys = ["datetime", "vt_symbol"]
         eligible = with_history_counts(market.select(keys)).filter(
             pl.col("history_bars") >= self.warmup_bars
@@ -102,6 +122,11 @@ class FrozenAlphaPool:
         return factors.join(eligible.select(keys), on=keys, how="semi")
 
     def merge_definitions(self, definitions: Sequence[Alpha | AlphaDefinition]) -> tuple[Alpha | AlphaDefinition, ...]:
+        """
+        @brief 将冻结池的定义与额外因子配置合并。
+
+        @param definitions (Sequence[Alpha | AlphaDefinition])
+        """
         merged = {item.name: item for item in definitions}
         if len(merged) != len(definitions):
             raise ValueError("alpha names must be unique")
@@ -113,7 +138,12 @@ class FrozenAlphaPool:
         return tuple(merged.values())
 
     def combine(self, samples: Sequence[AlphaSample], name: str) -> list[AlphaSample]:
-        """Apply frozen weights to a complete, finite, single-timestamp sample."""
+        """
+        @brief Apply frozen weights to a complete, finite, single-timestamp sample.
+
+        @param samples (Sequence[AlphaSample])
+        @param name (str)
+        """
         if len(samples) < self.min_assets or len({item.symbol for item in samples}) != len(samples):
             raise ValueError("factor pool requires enough unique cross-sectional samples")
         if len({item.datetime for item in samples}) != 1:
@@ -139,6 +169,11 @@ class FrozenAlphaPool:
         ]
 
     def metadata(self, name: str) -> dict:
+        """
+        @brief 汇总因子池的来源、训练边界及快照信息。
+
+        @param name (str)
+        """
         return {
             "name": name, "pool_id": self.identifier, "version": self.version,
             "train_end_exclusive": self.train_end.isoformat(), "warmup_bars": self.warmup_bars,

@@ -19,20 +19,38 @@ from vnpy.event.event_module_node import ModuleStoppedError
 
 @pytest.fixture(autouse=True)
 def synthetic_source(monkeypatch):
+    """
+    @brief 创建供并发行情测试使用的数据来源。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     # All I/O is controlled by Events or a synthetic frame in these tests.
     monkeypatch.setattr(ParquetDataFeed, '_resolve_day_bar_dir', staticmethod(lambda root: root))
 
 
 def setting():
+    """
+    @brief 创建行情加载测试使用的配置。
+    """
     return ParquetConfig(root='.', start='2026-01-01', end='2026-01-02')
 
 
 def frame(close=10.0):
+    """
+    @brief 生成带指定价格的样本行情表。
+
+    @param close (float)
+    """
     return pl.DataFrame({'datetime': [datetime(2026, 1, 1)],
                          'vt_symbol': ['SHSE.600000'], 'close': [close]})
 
 
 def post_load(engine):
+    """
+    @brief 向行情工作模块发送异步加载请求。
+
+    @param engine (ModuleEngine)
+    """
     reply = Future()
     assert engine.post_event('market', EngineEvent(EventType.MARKET_LOAD_REQUEST, {
         'request': MarketDataRequest.from_config(setting()), 'reply': reply,
@@ -41,8 +59,18 @@ def post_load(engine):
 
 
 def block_loader(monkeypatch):
+    """
+    @brief 安装可阻塞的行情加载器以控制测试时序。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     entered, release = Event(), Event()
     def load(self, **kwargs):
+        """
+        @brief 在收到测试信号前阻塞行情加载。
+
+        @param kwargs (Any) 可变关键字参数。
+        """
         entered.set()
         assert release.wait(5), 'test did not release loader'
         return frame(20.0)
@@ -51,6 +79,11 @@ def block_loader(monkeypatch):
 
 
 def test_refresh_does_not_block_readers_and_keeps_old_version(monkeypatch):
+    """
+    @brief 验证行情刷新期间读者可继续使用之前发布的快照。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     store = MarketDataStore()
     request = MarketDataRequest.from_config(setting())
     monkeypatch.setattr(ParquetDataFeed, 'load_frame', lambda self, **kw: frame())
@@ -74,11 +107,21 @@ def test_refresh_does_not_block_readers_and_keeps_old_version(monkeypatch):
 
 
 def test_failed_refresh_keeps_published_snapshot(monkeypatch):
+    """
+    @brief 验证刷新失败后仍保留旧快照。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     store = MarketDataStore()
     request = MarketDataRequest.from_config(setting())
     monkeypatch.setattr(ParquetDataFeed, 'load_frame', lambda self, **kw: frame())
     original = store.load(request).snapshot
     def fail(self, **kwargs):
+        """
+        @brief 模拟行情刷新失败。
+
+        @param kwargs (Any) 可变关键字参数。
+        """
         raise OSError('source unavailable')
     monkeypatch.setattr(ParquetDataFeed, 'load_frame', fail)
     with pytest.raises(OSError, match='source unavailable'):
@@ -87,10 +130,20 @@ def test_failed_refresh_keeps_published_snapshot(monkeypatch):
 
 
 def test_concurrent_same_request_reads_source_once(monkeypatch):
+    """
+    @brief 验证并发的相同请求只读取一次数据源。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     store = MarketDataStore()
     request = MarketDataRequest.from_config(setting())
     calls = []
     def load(self, **kwargs):
+        """
+        @brief 记录同一请求触发的底层行情读取次数。
+
+        @param kwargs (Any) 可变关键字参数。
+        """
         calls.append(1)
         return frame()
     monkeypatch.setattr(ParquetDataFeed, 'load_frame', load)
@@ -102,11 +155,19 @@ def test_concurrent_same_request_reads_source_once(monkeypatch):
 
 
 def test_clear_serializes_with_load_without_resurrecting_snapshot(monkeypatch):
+    """
+    @brief 验证清理与加载串行处理，已清空的快照不会重新出现。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     store = MarketDataStore()
     request = MarketDataRequest.from_config(setting())
     entered, release = block_loader(monkeypatch)
     clearing_started = Event()
     def clear():
+        """
+        @brief 在线程中清理行情快照并记录完成状态。
+        """
         clearing_started.set()
         store.clear()
     with ThreadPoolExecutor(2) as pool:
@@ -126,6 +187,11 @@ def test_clear_serializes_with_load_without_resurrecting_snapshot(monkeypatch):
 
 
 def test_generic_stop_fails_queued_request_and_supports_clean_restart(monkeypatch):
+    """
+    @brief 验证停止模块会拒绝排队请求且支持重新启动。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     engine = ModuleEngine()
     register_market_module(engine)
     node = engine.get_module('market')
@@ -154,6 +220,11 @@ def test_generic_stop_fails_queued_request_and_supports_clean_restart(monkeypatc
 
 
 def test_unregister_fails_pending_requests_and_clears_store(monkeypatch):
+    """
+    @brief 验证注销模块时拒绝未完成请求并清空行情存储。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     engine = ModuleEngine()
     store = register_market_module(engine)
     entered, release = block_loader(monkeypatch)
@@ -179,6 +250,11 @@ def test_unregister_fails_pending_requests_and_clears_store(monkeypatch):
 
 
 def test_timed_out_queued_clear_is_not_executed(monkeypatch):
+    """
+    @brief 验证超时后取消的排队清空请求不会执行。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     engine = ModuleEngine()
     register_market_module(engine)
     entered, release = block_loader(monkeypatch)
@@ -199,6 +275,11 @@ def test_timed_out_queued_clear_is_not_executed(monkeypatch):
 
 
 def test_timed_out_running_load_can_complete_without_future_state_error(monkeypatch):
+    """
+    @brief 验证超时时已经运行的加载可以完成并安全处理回复。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     engine = ModuleEngine()
     entered, release = block_loader(monkeypatch)
     with ThreadPoolExecutor(1) as pool:
@@ -216,6 +297,11 @@ def test_timed_out_running_load_can_complete_without_future_state_error(monkeypa
 
 
 def test_unregister_timeout_does_not_clear_live_context(monkeypatch):
+    """
+    @brief 验证注销超时后仍保留运行中的上下文。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     engine = ModuleEngine()
     store = register_market_module(engine)
     node = engine.get_module('market')
@@ -242,6 +328,11 @@ def test_unregister_timeout_does_not_clear_live_context(monkeypatch):
 
 @pytest.mark.parametrize('timeout', [None, True, 0, -1, float('inf'), float('nan')])
 def test_invalid_timeout_does_not_register_module(timeout):
+    """
+    @brief 验证无效超时设置不会触发模块注册。
+
+    @param timeout (int | float | None)
+    """
     engine = ModuleEngine()
     with pytest.raises(ValueError, match='positive finite'):
         load_market_snapshot(engine, setting(), timeout=timeout)
@@ -249,9 +340,18 @@ def test_invalid_timeout_does_not_register_module(timeout):
 
 
 def test_worker_cannot_wait_for_its_own_queue():
+    """
+    @brief 验证工作线程不能等待自己队列中的请求。
+    """
     engine = ModuleEngine()
     answer = Future()
     def entry(ctx, event):
+        """
+        @brief 构造用于阻塞模块事件处理的入口。
+
+        @param ctx (ModuleContext)
+        @param event (EngineEvent)
+        """
         try:
             load_market_snapshot(engine, setting(), timeout=1)
         except Exception as exc:
@@ -267,8 +367,18 @@ def test_worker_cannot_wait_for_its_own_queue():
 
 
 def test_business_timeout_is_not_rewritten(monkeypatch):
+    """
+    @brief 验证业务处理抛出的超时错误保持原意。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     engine = ModuleEngine()
     def load(self, **kwargs):
+        """
+        @brief 模拟并记录行情加载请求。
+
+        @param kwargs (Any) 可变关键字参数。
+        """
         raise TimeoutError('source timeout')
     monkeypatch.setattr(ParquetDataFeed, 'load_frame', load)
     try:
@@ -279,12 +389,22 @@ def test_business_timeout_is_not_rewritten(monkeypatch):
 
 
 def test_stop_during_worker_final_cleanup_leaves_no_wakeup_in_queue(monkeypatch):
+    """
+    @brief 验证模块完成清理时停止不会在队列里留下唤醒事件。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     engine = ModuleEngine()
     assert engine.register_module('probe', lambda ctx, event: None)
     node = engine.get_module('probe')
     cleaning, release = Event(), Event()
     original_reject = node._reject_pending
     def reject(events):
+        """
+        @brief 模拟模块拒绝接收事件。
+
+        @param events (list[EngineEvent])
+        """
         if node.is_worker_thread():
             cleaning.set()
             assert release.wait(5)
@@ -307,6 +427,9 @@ def test_stop_during_worker_final_cleanup_leaves_no_wakeup_in_queue(monkeypatch)
 
 
 def test_stop_rejects_requests_even_before_worker_starts():
+    """
+    @brief 验证工作线程尚未启动时停止也会拒绝请求。
+    """
     engine = ModuleEngine()
     assert engine.register_module('market', lambda ctx, event: None)
     reply = post_load(engine)

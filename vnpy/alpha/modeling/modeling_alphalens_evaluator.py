@@ -36,6 +36,14 @@ class AlphalensEvaluator:
         max_loss: float = 0.35,
         group_adjust: bool = False,
     ) -> None:
+        """
+        @brief 配置 Alphalens 评价使用的分组数及预测周期。
+
+        @param periods (tuple[int, ...])
+        @param quantiles (int)
+        @param max_loss (float)
+        @param group_adjust (bool)
+        """
         if not periods or any(period <= 0 for period in periods):
             raise ValueError("periods must contain positive integers")
         if quantiles < 2:
@@ -58,7 +66,17 @@ class AlphalensEvaluator:
         price_column: str = "close",
         groups: Mapping[str, str] | None = None,
     ) -> AlphalensReport:
-        """Calculate reusable metrics without rendering charts."""
+        """
+        @brief Calculate reusable metrics without rendering charts.
+
+        @param factor (pl.DataFrame | pd.DataFrame | pd.Series)
+        @param prices (pl.DataFrame | pd.DataFrame)
+        @param factor_column (str)
+        @param datetime_column (str)
+        @param symbol_column (str)
+        @param price_column (str)
+        @param groups (Mapping[str, str] | None)
+        """
         if self.group_adjust and groups is None:
             raise ValueError("groups are required when group_adjust is enabled")
 
@@ -92,10 +110,14 @@ class AlphalensEvaluator:
     def evaluate_forward_returns(
         self, factor: pd.Series, forward_returns: pd.DataFrame,
     ) -> AlphalensReport:
-        """Evaluate explicitly aligned labels, without price filling or return outlier filtering.
+        """
+        @brief Evaluate explicitly aligned labels, without price filling or return outlier filtering.
 
         Caller removes insufficient/constant cross sections before calling. IC
         uses every valid pair even when ties prevent quantile construction.
+
+        @param factor (pd.Series)
+        @param forward_returns (pd.DataFrame)
         """
         from alphalens.utils import get_clean_factor
 
@@ -116,6 +138,12 @@ class AlphalensEvaluator:
     def _evaluate_clean_data(
         self, clean_data: pd.DataFrame, ic_data: pd.DataFrame | None = None,
     ) -> AlphalensReport:
+        """
+        @brief 根据清洗后的数据计算 Alphalens 因子指标。
+
+        @param clean_data (pd.DataFrame)
+        @param ic_data (pd.DataFrame | None)
+        """
         from alphalens import performance
 
         ic_source = clean_data if ic_data is None else ic_data
@@ -153,7 +181,14 @@ class AlphalensEvaluator:
         group_neutral: bool = False,
         by_group: bool = False,
     ) -> Any:
-        """Render Alphalens charts explicitly when an interactive report is wanted."""
+        """
+        @brief Render Alphalens charts explicitly when an interactive report is wanted.
+
+        @param report (AlphalensReport)
+        @param long_short (bool)
+        @param group_neutral (bool)
+        @param by_group (bool)
+        """
         from alphalens.tears import create_full_tear_sheet
 
         return create_full_tear_sheet(
@@ -171,7 +206,14 @@ class AlphalensEvaluator:
         datetime_column: str = "datetime",
         symbol_column: str = "vt_symbol",
     ) -> pd.Series:
-        """Return a finite, unique Series indexed by date and asset."""
+        """
+        @brief Return a finite, unique Series indexed by date and asset.
+
+        @param factor (pl.DataFrame | pd.DataFrame | pd.Series)
+        @param factor_column (str)
+        @param datetime_column (str)
+        @param symbol_column (str)
+        """
         if isinstance(factor, pd.Series):
             series = factor.copy()
             if not isinstance(series.index, pd.MultiIndex) or series.index.nlevels != 2:
@@ -198,7 +240,12 @@ class AlphalensEvaluator:
 
     @classmethod
     def factor_from_batch_csv(cls, path: str | Path, factor_name: str,) -> pd.Series:
-        """Load one ready factor from ``CsvFactorResultWriter`` output."""
+        """
+        @brief Load one ready factor from ``CsvFactorResultWriter`` output.
+
+        @param path (str | Path)
+        @param factor_name (str)
+        """
         frame = pd.read_csv(
             Path(path).expanduser().resolve(),
             usecols=["trade_date", "symbol", "factor_name", "value", "status"],
@@ -207,7 +254,12 @@ class AlphalensEvaluator:
 
     @classmethod
     def factor_from_batch_sqlite(cls, path: str | Path, factor_name: str,) -> pd.Series:
-        """Load one ready factor from ``SqliteFactorResultWriter`` output."""
+        """
+        @brief Load one ready factor from ``SqliteFactorResultWriter`` output.
+
+        @param path (str | Path)
+        @param factor_name (str)
+        """
         database = Path(path).expanduser().resolve()
         connection = sqlite3.connect(f"file:{database.as_posix()}?mode=ro", uri=True)
         try:
@@ -227,6 +279,12 @@ class AlphalensEvaluator:
 
     @classmethod
     def _prepare_batch_factor(cls, frame: pd.DataFrame, factor_name: str,) -> pd.Series:
+        """
+        @brief 将批量因子字段转换为 Alphalens 所需的索引格式。
+
+        @param frame (pd.DataFrame)
+        @param factor_name (str)
+        """
         selected = frame.loc[
             (frame["factor_name"] == factor_name) & (frame["status"] == "ready"),
             ["trade_date", "symbol", "value"],
@@ -241,7 +299,14 @@ class AlphalensEvaluator:
 
     @staticmethod
     def prepare_prices(prices: pl.DataFrame | pd.DataFrame, *, datetime_column: str = "datetime", symbol_column: str = "vt_symbol", price_column: str = "close",) -> pd.DataFrame:
-        """Return the date-by-asset price matrix required by Alphalens."""
+        """
+        @brief Return the date-by-asset price matrix required by Alphalens.
+
+        @param prices (pl.DataFrame | pd.DataFrame)
+        @param datetime_column (str)
+        @param symbol_column (str)
+        @param price_column (str)
+        """
         frame = prices.to_pandas() if isinstance(prices, pl.DataFrame) else prices.copy()
         long_columns = {datetime_column, symbol_column, price_column}
         if long_columns.issubset(frame.columns):
@@ -277,7 +342,12 @@ class AlphalensEvaluator:
         *,
         price_field: str = "close",
     ) -> pd.DataFrame:
-        """Build an Alphalens price matrix from MarketBar/VnPy-like objects."""
+        """
+        @brief Build an Alphalens price matrix from MarketBar/VnPy-like objects.
+
+        @param bars (Iterable[Any])
+        @param price_field (str)
+        """
         rows: list[dict[str, Any]] = []
         for bar in bars:
             if isinstance(bar, Mapping):
@@ -303,6 +373,11 @@ class AlphalensEvaluator:
         self,
         clean_data: pd.DataFrame,
     ) -> dict[tuple[int, int], pd.Series]:
+        """
+        @brief 按分位组与预测周期计算因子组合换手。
+
+        @param clean_data (pd.DataFrame)
+        """
         from alphalens.performance import quantile_turnover
 
         quantile_factor = clean_data["factor_quantile"]

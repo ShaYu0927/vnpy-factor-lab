@@ -14,9 +14,13 @@ class ReturnMath(MathBase):
     @staticmethod
     def pct_change(current: float | int | None, previous: float | int | None, default: float = 0.0,) -> float:
         """
-        普通收益率
+        @brief 普通收益率
 
         ret = current / previous - 1
+
+        @param current (float | int | None)
+        @param previous (float | int | None)
+        @param default (float)
         """
         if not ReturnMath.is_valid(current) or not ReturnMath.is_valid(previous):
             return default
@@ -31,9 +35,13 @@ class ReturnMath(MathBase):
     @staticmethod
     def log_return(current: float | int | None, previous: float | int | None, default: float = 0.0,) -> float:
         """
-        对数收益率
+        @brief 对数收益率
 
         ret = ln(current / previous)
+
+        @param current (float | int | None)
+        @param previous (float | int | None)
+        @param default (float)
         """
         if not ReturnMath.is_valid(current) or not ReturnMath.is_valid(previous):
             return default
@@ -49,7 +57,9 @@ class ReturnMath(MathBase):
     @staticmethod
     def pct_returns(values: list[float | int | None]) -> list[float]:
         """
-        普通收益率序列
+        @brief 普通收益率序列
+
+        @param values (list[float | int | None])
         """
         clean_values = ReturnMath.clean(values)
 
@@ -68,7 +78,9 @@ class ReturnMath(MathBase):
     @staticmethod
     def log_returns(values: list[float | int | None]) -> list[float]:
         """
-        对数收益率序列
+        @brief 对数收益率序列
+
+        @param values (list[float | int | None])
         """
         clean_values = ReturnMath.clean(values)
 
@@ -87,9 +99,13 @@ class ReturnMath(MathBase):
     @staticmethod
     def momentum(values: list[float | int | None], window: int, default: float = 0.0,) -> float:
         """
-        动量
+        @brief 动量
 
         momentum = latest / previous - 1
+
+        @param values (list[float | int | None])
+        @param window (int)
+        @param default (float)
         """
         clean_values = ReturnMath.clean(values)
 
@@ -104,9 +120,14 @@ class ReturnMath(MathBase):
     @staticmethod
     def volatility(values: list[float | int | None], window: int, use_log_return: bool = False, default: float = 0.0,) -> float:
         """
-        波动率
+        @brief 波动率
 
         默认使用普通收益率标准差。
+
+        @param values (list[float | int | None])
+        @param window (int)
+        @param use_log_return (bool)
+        @param default (float)
         """
         tail_values = ReturnMath.tail(values, window + 1)
 

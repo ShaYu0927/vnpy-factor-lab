@@ -30,6 +30,9 @@ from vnpy.config.config_runtime_config import load_runtime_config
 
 
 def market_frame() -> pl.DataFrame:
+    """
+    @brief 构造包含可切分交易日期的行情表。
+    """
     return pl.DataFrame(
         [
             {
@@ -45,6 +48,9 @@ def market_frame() -> pl.DataFrame:
 
 
 def test_split_is_based_on_dates_despite_shuffling_and_missing_stocks():
+    """
+    @brief 验证乱序及缺少部分股票时仍按交易日期切分。
+    """
     market = market_frame()
     expected = build_session_split(market["datetime"].to_list(), TimeSplitConfig())
     uneven = market.filter(
@@ -62,11 +68,19 @@ def test_split_is_based_on_dates_despite_shuffling_and_missing_stocks():
 
 @pytest.mark.parametrize("fraction", [True, 0, 1, -0.1, float("nan"), "0.7"])
 def test_invalid_fraction_is_rejected(fraction):
+    """
+    @brief 验证无效训练比例会被拒绝。
+
+    @param fraction (object)
+    """
     with pytest.raises(ValueError):
         TimeSplitConfig(fraction)
 
 
 def test_too_short_calendar_does_not_silently_clamp_boundary():
+    """
+    @brief 验证交易日太少时会显式报错。
+    """
     with pytest.raises(ValueError, match="at least one"):
         build_session_split([datetime(2026, 1, 1)], TimeSplitConfig())
     with pytest.raises(ValueError, match="at least one"):
@@ -76,6 +90,9 @@ def test_too_short_calendar_does_not_silently_clamp_boundary():
 
 
 def test_legacy_config_is_supported_and_conflicting_settings_fail():
+    """
+    @brief 验证兼容旧配置并拒绝冲突设置。
+    """
     assert (
         parse_time_split_config(
             {"factor_evaluation": {"train_fraction": 0.8}}
@@ -92,6 +109,11 @@ def test_legacy_config_is_supported_and_conflicting_settings_fail():
 
 
 def test_runtime_report_and_genetic_scorer_use_shared_eighty_percent(tmp_path):
+    """
+    @brief 验证评价报告与遗传评分器共用 80% 的训练边界。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    """
     source = Path(__file__).resolve().parents[1] / "config/config_runtime.json"
     raw = json.loads(source.read_text(encoding="utf-8"))
     raw["time_split"]["train_fraction"] = 0.8
@@ -117,6 +139,12 @@ def test_runtime_report_and_genetic_scorer_use_shared_eighty_percent(tmp_path):
 
 
 def test_evolution_entrypoint_reads_shared_fraction(tmp_path, monkeypatch):
+    """
+    @brief 验证遗传搜索入口读取共享的训练比例。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     source = Path(__file__).resolve().parents[1] / "config/config_runtime.json"
     raw = json.loads(source.read_text(encoding="utf-8"))
     raw["time_split"]["train_fraction"] = 0.8
@@ -160,6 +188,12 @@ def test_evolution_entrypoint_reads_shared_fraction(tmp_path, monkeypatch):
 def test_imported_report_reuses_runtime_boundary_even_with_old_options(
     tmp_path, monkeypatch
 ):
+    """
+    @brief 验证导入后的评价报告沿用主程序的日期边界。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     source = Path(__file__).resolve().parents[1] / "config/config_runtime.json"
     raw = json.loads(source.read_text(encoding="utf-8"))
     raw["time_split"]["train_fraction"] = 0.8
@@ -173,6 +207,15 @@ def test_imported_report_reuses_runtime_boundary_even_with_old_options(
     market_frame().write_parquet(snapshot / "2026-01-01.parquet")
 
     def capture(market, factors, definitions, options, **kwargs):
+        """
+        @brief 捕获传入因子评价函数的日期划分信息。
+
+        @param market (pl.DataFrame)
+        @param factors (pl.DataFrame)
+        @param definitions (Sequence[dict])
+        @param options (FactorEvaluationConfig)
+        @param kwargs (Any) 可变关键字参数。
+        """
         return options, kwargs["split"]
 
     monkeypatch.setattr(
@@ -190,6 +233,11 @@ def test_imported_report_reuses_runtime_boundary_even_with_old_options(
 
 
 def test_report_and_fitness_sample_losses_match_and_holdout_has_six_days(tmp_path):
+    """
+    @brief 验证因子评价和适应度计算统计相同的样本损失。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    """
     market = market_frame()
     alphas = [Alpha("mean5", "Mean(close, 5)"), Alpha("constant", "close - close")]
     factors = AlphaEngine(alphas).calculate(market)
@@ -260,6 +308,9 @@ def test_report_and_fitness_sample_losses_match_and_holdout_has_six_days(tmp_pat
 
 
 def test_missing_prices_are_counted_and_holdout_changes_cannot_affect_training():
+    """
+    @brief 验证缺失价格被计数，且修改留出段行情不会影响训练样本。
+    """
     market = market_frame()
     options = EvolutionConfig(min_assets=3, min_days=2)
     changed = market.with_columns(

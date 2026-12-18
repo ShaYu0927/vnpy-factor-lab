@@ -10,7 +10,12 @@ from .dataset_utility import DataProxy
 
 
 def ts_delay(feature: DataProxy, window: int) -> DataProxy:
-    """Get the value from a fixed time in the past"""
+    """
+    @brief Get the value from a fixed time in the past
+
+    @param feature (DataProxy)
+    @param window (int)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -20,7 +25,12 @@ def ts_delay(feature: DataProxy, window: int) -> DataProxy:
 
 
 def ts_min(feature: DataProxy, window: int) -> DataProxy:
-    """Calculate the minimum value over a rolling window"""
+    """
+    @brief Calculate the minimum value over a rolling window
+
+    @param feature (DataProxy)
+    @param window (int)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -30,7 +40,12 @@ def ts_min(feature: DataProxy, window: int) -> DataProxy:
 
 
 def ts_max(feature: DataProxy, window: int) -> DataProxy:
-    """Calculate the maximum value over a rolling window"""
+    """
+    @brief Calculate the maximum value over a rolling window
+
+    @param feature (DataProxy)
+    @param window (int)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -40,7 +55,12 @@ def ts_max(feature: DataProxy, window: int) -> DataProxy:
 
 
 def ts_argmax(feature: DataProxy, window: int) -> DataProxy:
-    """Return the index of the maximum value over a rolling window"""
+    """
+    @brief Return the index of the maximum value over a rolling window
+
+    @param feature (DataProxy)
+    @param window (int)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -50,7 +70,12 @@ def ts_argmax(feature: DataProxy, window: int) -> DataProxy:
 
 
 def ts_argmin(feature: DataProxy, window: int) -> DataProxy:
-    """Return the index of the minimum value over a rolling window"""
+    """
+    @brief Return the index of the minimum value over a rolling window
+
+    @param feature (DataProxy)
+    @param window (int)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -60,7 +85,12 @@ def ts_argmin(feature: DataProxy, window: int) -> DataProxy:
 
 
 def ts_rank(feature: DataProxy, window: int) -> DataProxy:
-    """Calculate the percentile rank of the current value within the window"""
+    """
+    @brief Calculate the percentile rank of the current value within the window
+
+    @param feature (DataProxy)
+    @param window (int)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -70,7 +100,12 @@ def ts_rank(feature: DataProxy, window: int) -> DataProxy:
 
 
 def ts_sum(feature: DataProxy, window: int) -> DataProxy:
-    """Calculate the sum over a rolling window"""
+    """
+    @brief Calculate the sum over a rolling window
+
+    @param feature (DataProxy)
+    @param window (int)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -80,7 +115,12 @@ def ts_sum(feature: DataProxy, window: int) -> DataProxy:
 
 
 def ts_mean(feature: DataProxy, window: int) -> DataProxy:
-    """Calculate the mean over a rolling window"""
+    """
+    @brief Calculate the mean over a rolling window
+
+    @param feature (DataProxy)
+    @param window (int)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -90,7 +130,12 @@ def ts_mean(feature: DataProxy, window: int) -> DataProxy:
 
 
 def ts_std(feature: DataProxy, window: int) -> DataProxy:
-    """Calculate the standard deviation over a rolling window"""
+    """
+    @brief Calculate the standard deviation over a rolling window
+
+    @param feature (DataProxy)
+    @param window (int)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -100,7 +145,12 @@ def ts_std(feature: DataProxy, window: int) -> DataProxy:
 
 
 def ts_slope(feature: DataProxy, window: int) -> DataProxy:
-    """Calculate the slope of linear regression over a rolling window (optimized)"""
+    """
+    @brief Calculate the slope of linear regression over a rolling window (optimized)
+
+    @param feature (DataProxy)
+    @param window (int)
+    """
     # 预计算 x 相关的常数 (x = 0, 1, 2, ..., window-1)
     n = window
     sum_x = n * (n - 1) / 2  # 等差数列求和
@@ -128,7 +178,13 @@ def ts_slope(feature: DataProxy, window: int) -> DataProxy:
 
 
 def ts_quantile(feature: DataProxy, window: int, quantile: float) -> DataProxy:
-    """Calculate the quantile value over a rolling window"""
+    """
+    @brief Calculate the quantile value over a rolling window
+
+    @param feature (DataProxy)
+    @param window (int)
+    @param quantile (float)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -138,7 +194,12 @@ def ts_quantile(feature: DataProxy, window: int, quantile: float) -> DataProxy:
 
 
 def ts_rsquare(feature: DataProxy, window: int) -> DataProxy:
-    """Calculate the R-squared value of linear regression over a rolling window (optimized)"""
+    """
+    @brief Calculate the R-squared value of linear regression over a rolling window (optimized)
+
+    @param feature (DataProxy)
+    @param window (int)
+    """
     # 预计算 x 相关的常数 (x = 0, 1, 2, ..., window-1)
     n = window
     sum_x2 = (n - 1) * n * (2 * n - 1) / 6  # 平方和公式
@@ -184,7 +245,12 @@ def ts_rsquare(feature: DataProxy, window: int) -> DataProxy:
 
 
 def ts_resi(feature: DataProxy, window: int) -> DataProxy:
-    """Calculate the residual of linear regression over a rolling window (optimized)"""
+    """
+    @brief Calculate the residual of linear regression over a rolling window (optimized)
+
+    @param feature (DataProxy)
+    @param window (int)
+    """
     # 预计算 x 相关的常数 (x = 0, 1, 2, ..., window-1)
     n = window
     sum_x = n * (n - 1) / 2  # 等差数列求和
@@ -224,7 +290,13 @@ def ts_resi(feature: DataProxy, window: int) -> DataProxy:
 
 
 def ts_corr(feature1: DataProxy, feature2: DataProxy, window: int) -> DataProxy:
-    """Calculate the correlation between two features over a rolling window"""
+    """
+    @brief Calculate the correlation between two features over a rolling window
+
+    @param feature1 (DataProxy)
+    @param feature2 (DataProxy)
+    @param window (int)
+    """
     df_merged: pl.DataFrame = feature1.df.join(feature2.df, on=["datetime", "vt_symbol"])
 
     df: pl.DataFrame = df_merged.select(
@@ -241,7 +313,12 @@ def ts_corr(feature1: DataProxy, feature2: DataProxy, window: int) -> DataProxy:
 
 
 def ts_less(feature1: DataProxy, feature2: DataProxy | float) -> DataProxy:
-    """Return the minimum value between two features"""
+    """
+    @brief Return the minimum value between two features
+
+    @param feature1 (DataProxy)
+    @param feature2 (DataProxy | float)
+    """
     if isinstance(feature2, DataProxy):
         df_merged: pl.DataFrame = feature1.df.join(feature2.df, on=["datetime", "vt_symbol"])
     else:
@@ -257,7 +334,12 @@ def ts_less(feature1: DataProxy, feature2: DataProxy | float) -> DataProxy:
 
 
 def ts_greater(feature1: DataProxy, feature2: DataProxy | float) -> DataProxy:
-    """Return the maximum value between two features"""
+    """
+    @brief Return the maximum value between two features
+
+    @param feature1 (DataProxy)
+    @param feature2 (DataProxy | float)
+    """
     if isinstance(feature2, DataProxy):
         df_merged: pl.DataFrame = feature1.df.join(feature2.df, on=["datetime", "vt_symbol"])
 
@@ -274,7 +356,11 @@ def ts_greater(feature1: DataProxy, feature2: DataProxy | float) -> DataProxy:
 
 
 def ts_log(feature: DataProxy) -> DataProxy:
-    """Calculate the natural logarithm of the feature"""
+    """
+    @brief Calculate the natural logarithm of the feature
+
+    @param feature (DataProxy)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -284,7 +370,11 @@ def ts_log(feature: DataProxy) -> DataProxy:
 
 
 def ts_abs(feature: DataProxy) -> DataProxy:
-    """Calculate the absolute value of the feature"""
+    """
+    @brief Calculate the absolute value of the feature
+
+    @param feature (DataProxy)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),
@@ -294,19 +384,39 @@ def ts_abs(feature: DataProxy) -> DataProxy:
 
 
 def ts_delta(feature: DataProxy, window: int) -> DataProxy:
-    """Calculate difference between current value and value from window periods ago"""
+    """
+    @brief Calculate difference between current value and value from window periods ago
+
+    @param feature (DataProxy)
+    @param window (int)
+    """
     return feature - ts_delay(feature, window)
 
 
 def ts_cov(feature1: DataProxy, feature2: DataProxy, window: int) -> DataProxy:
-    """Calculate covariance between two features over a rolling window"""
+    """
+    @brief Calculate covariance between two features over a rolling window
+
+    @param feature1 (DataProxy)
+    @param feature2 (DataProxy)
+    @param window (int)
+    """
     return ts_corr(feature1, feature2, window) * ts_std(feature1, window) * ts_std(feature2, window)
 
 
 def ts_decay_linear(feature: DataProxy, window: int) -> DataProxy:
-    """Calculate linear decay weighted average"""
+    """
+    @brief Calculate linear decay weighted average
+
+    @param feature (DataProxy)
+    @param window (int)
+    """
     def decay_func(s: pl.Series) -> float:
-        """Calculate linear decay weighted average for a series"""
+        """
+        @brief Calculate linear decay weighted average for a series
+
+        @param s (pl.Series)
+        """
         weights = pl.Series(range(window, 0, -1))
         return float((s * weights).sum() / (window * (window + 1) / 2))
 
@@ -319,7 +429,12 @@ def ts_decay_linear(feature: DataProxy, window: int) -> DataProxy:
 
 
 def ts_product(feature: DataProxy, window: int) -> DataProxy:
-    """Calculate the product over a rolling window"""
+    """
+    @brief Calculate the product over a rolling window
+
+    @param feature (DataProxy)
+    @param window (int)
+    """
     df: pl.DataFrame = feature.df.select(
         pl.col("datetime"),
         pl.col("vt_symbol"),

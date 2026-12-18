@@ -10,7 +10,14 @@ from vnpy.alpha.alpha_domain import FactorFrame, MarketFrame
 def factor_windows(
     factors: pl.DataFrame, market: pl.DataFrame, feature_names: Sequence[str], window_size: int = 20,
 ) -> pl.DataFrame:
-    """One row per signal, oldest session first. No labels or future prices required."""
+    """
+    @brief One row per signal, oldest session first. No labels or future prices required.
+
+    @param factors (pl.DataFrame)
+    @param market (pl.DataFrame)
+    @param feature_names (Sequence[str])
+    @param window_size (int)
+    """
     if type(window_size) is not int or window_size < 1:
         raise ValueError("window_size must be a positive integer")
     names = tuple(feature_names)

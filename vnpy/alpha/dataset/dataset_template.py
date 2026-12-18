@@ -32,7 +32,7 @@ class AlphaDataset:
         process_type: str = "append"
     ) -> None:
         """
-        初始化数据集。
+        @brief 初始化数据集。
 
         参数：
             df:原始行情,通常包含 datetime、vt_symbol、OHLCV 等列。
@@ -42,6 +42,12 @@ class AlphaDataset:
             process_type:
                 append:学习数据先经过推理处理器,再经过学习处理器。
                 其他值：推理和学习数据分别从 raw_df 开始处理。
+
+        @param df (pl.DataFrame)
+        @param train_period (tuple[str, str])
+        @param valid_period (tuple[str, str])
+        @param test_period (tuple[str, str])
+        @param process_type (str)
         """
         self.df: pl.DataFrame = df
 
@@ -83,13 +89,17 @@ class AlphaDataset:
         result: pl.DataFrame | None = None
     ) -> None:
         """
-        添加一个因子。
+        @brief 添加一个因子。
 
         两种方式：
             expression:登记表达式,稍后统一计算。
             result:直接传入已经计算好的因子结果。
 
         同一次调用不能同时提供两者。
+
+        @param name (str)
+        @param expression (str | pl.expr.expr.Expr | None)
+        @param result (pl.DataFrame | None)
         """
         if expression is not None and result is not None:
             raise ValueError("Only one of 'expression' or 'result' can be provided")
@@ -101,15 +111,20 @@ class AlphaDataset:
 
     def set_label(self, expression: str) -> None:
         """
-        设置标签表达式，例如未来某个持有期的收益率表达式。
+        @brief 设置标签表达式，例如未来某个持有期的收益率表达式。
 
         这里只保存规则, prepare_data() 才真正计算。
+
+        @param expression (str)
         """
         self.label_expression = expression
 
     def add_processor(self, task: str, processor: Callable[[pl.DataFrame], None]) -> None:
         """
-        Add a feature preprocessor
+        @brief Add a feature preprocessor
+
+        @param task (str)
+        @param processor (Callable[[pl.DataFrame], None])
         """
         if task == "infer":
             self.infer_processors.append(processor)
@@ -118,7 +133,10 @@ class AlphaDataset:
 
     def prepare_data(self, filters: dict | None = None, max_workers: int | None = None) -> None:
         """
-        Generate required data
+        @brief Generate required data
+
+        @param filters (dict | None)
+        @param max_workers (int | None)
         """
         # List for feature data results
         results: list = []
@@ -184,7 +202,7 @@ class AlphaDataset:
 
     def process_data(self) -> None:
         """
-        Process data
+        @brief Process data
         """
         # Generate inference data
         for processor in self.infer_processors:
@@ -199,28 +217,36 @@ class AlphaDataset:
 
     def fetch_raw(self, segment: Segment) -> pl.DataFrame:
         """
-        Get raw data for a specific segment
+        @brief Get raw data for a specific segment
+
+        @param segment (Segment)
         """
         start, end = self.data_periods[segment]
         return query_by_time(self.raw_df, start, end)
 
     def fetch_infer(self, segment: Segment) -> pl.DataFrame:
         """
-        Get inference data for a specific segment
+        @brief Get inference data for a specific segment
+
+        @param segment (Segment)
         """
         start, end = self.data_periods[segment]
         return query_by_time(self.infer_df, start, end)
 
     def fetch_learn(self, segment: Segment) -> pl.DataFrame:
         """
-        Get learning data for a specific segment
+        @brief Get learning data for a specific segment
+
+        @param segment (Segment)
         """
         start, end = self.data_periods[segment]
         return query_by_time(self.learn_df, start, end)
 
     def show_feature_performance(self, name: str) -> None:
         """
-        Perform performance analysis for a feature
+        @brief Perform performance analysis for a feature
+
+        @param name (str)
         """
         starts: list[datetime] = []
         ends: list[datetime] = []
@@ -269,7 +295,9 @@ class AlphaDataset:
 
     def show_signal_performance(self, signal: pl.DataFrame) -> None:
         """
-        Perform performance analysis for prediction signals
+        @brief Perform performance analysis for prediction signals
+
+        @param signal (pl.DataFrame)
         """
         # Get signal start and end times
         start: datetime = cast(datetime, signal["datetime"].min())
@@ -303,7 +331,11 @@ class AlphaDataset:
 
 def query_by_time(df: pl.DataFrame, start: datetime | str = "", end: datetime | str = "") -> pl.DataFrame:
     """
-    Filter DataFrame based on time range
+    @brief Filter DataFrame based on time range
+
+    @param df (pl.DataFrame)
+    @param start (datetime | str)
+    @param end (datetime | str)
     """
     if start:
         start = to_datetime(start)
@@ -318,7 +350,9 @@ def query_by_time(df: pl.DataFrame, start: datetime | str = "", end: datetime | 
 
 def calculate_feature(args: tuple[pl.DataFrame, str, str | pl.expr.expr.Expr]) -> pl.Series:
     """
-    Calculate feature by expression
+    @brief Calculate feature by expression
+
+    @param args (tuple[pl.DataFrame, str, str | pl.expr.expr.Expr]) 可变位置参数。
     """
     start = time.time()
 

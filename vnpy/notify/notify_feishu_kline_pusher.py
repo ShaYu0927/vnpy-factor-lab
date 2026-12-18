@@ -29,15 +29,31 @@ class FeishuWebhookBot:
     """
 
     def __init__(self, webhook_url: str, secret: str = ""):
+        """
+        @brief 保存飞书机器人 Webhook 地址和签名密钥。
+
+        @param webhook_url (str)
+        @param secret (str)
+        """
         self.webhook_url = webhook_url
         self.secret = secret
 
     def _gen_sign(self, timestamp: int) -> str:
+        """
+        @brief 为 Webhook 请求生成签名。
+
+        @param timestamp (int)
+        """
         string_to_sign = f"{timestamp}\n{self.secret}"
         hmac_code = hmac.new(string_to_sign.encode("utf-8"),b"",digestmod=hashlib.sha256,).digest()
         return base64.b64encode(hmac_code).decode("utf-8")
 
     def send_text(self, text: str) -> dict:
+        """
+        @brief 向飞书机器人发送包装好的文本消息。
+
+        @param text (str)
+        """
         payload = {
             "msg_type": "text",
             "content": {
@@ -74,18 +90,35 @@ class KlineMessageBuilder:
     """
     @staticmethod
     def calc_ret(close: float, prev_close: float) -> float:
+        """
+        @brief 计算行情相对给定基准价格的收益率。
+
+        @param close (float)
+        @param prev_close (float)
+        """
         if prev_close <= 0:
             return 0.0
         return close / prev_close - 1
 
     @staticmethod
     def calc_volume_ratio(volume: float, volume_ma5: float) -> float:
+        """
+        @brief 计算成交量与基准成交量的比值。
+
+        @param volume (float)
+        @param volume_ma5 (float)
+        """
         if volume_ma5 <= 0:
             return 0.0
         return volume / volume_ma5
 
     @classmethod
     def judge_signal(cls, kline: KlineSnapshot) -> tuple[str, str]:
+        """
+        @brief 按收益和量比判断行情信号。
+
+        @param kline (KlineSnapshot)
+        """
         volume_ratio = cls.calc_volume_ratio(kline.volume,kline.volume_ma5)
 
         if kline.close > kline.ma5 > kline.ma10 and volume_ratio >= 2:
@@ -104,6 +137,11 @@ class KlineMessageBuilder:
 
     @classmethod
     def build(cls, kline: KlineSnapshot) -> str:
+        """
+        @brief 将行情、量比和信号整理成可推送的文本。
+
+        @param kline (KlineSnapshot)
+        """
         ret = cls.calc_ret(kline.close, kline.prev_close)
         volume_ratio = cls.calc_volume_ratio(kline.volume, kline.volume_ma5)
         signal, reason = cls.judge_signal(kline)
@@ -142,6 +180,16 @@ class KlineFeishuPusher:
         min_volume_ratio: float = 2.0,
         cooldown_seconds: int = 60,
     ):
+        """
+        @brief 配置 K 线消息的推送器和触发限制。
+
+        @param webhook_url (str)
+        @param secret (str)
+        @param push_all (bool)
+        @param min_ret (float)
+        @param min_volume_ratio (float)
+        @param cooldown_seconds (int)
+        """
         self.bot = FeishuWebhookBot(webhook_url, secret)
         self.push_all = push_all
         self.min_ret = min_ret
@@ -152,6 +200,11 @@ class KlineFeishuPusher:
         
         
     def should_push(self, kline: KlineSnapshot) -> bool:
+        """
+        @brief 根据当前快照及推送记录判断是否触发消息。
+
+        @param kline (KlineSnapshot)
+        """
         if self.push_all:
             return True
 
@@ -178,14 +231,18 @@ class KlineFeishuPusher:
 
     def push_force(self, kline: KlineSnapshot) -> dict:
         """
-        forch push
+        @brief forch push
+
+        @param kline (KlineSnapshot)
         """
         msg = KlineMessageBuilder.build(kline)
         return self.bot.send_text(msg)
     
     def push(self, kline: KlineSnapshot) -> Optional[dict]:
         """
-        判断是否需要推送，需要则发送到飞书
+        @brief 判断是否需要推送，需要则发送到飞书
+
+        @param kline (KlineSnapshot)
         """
         if not self.should_push(kline):
             return None

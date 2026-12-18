@@ -26,6 +26,13 @@ class GeneticReplayConfig:
 
 
 def parse_genetic_replay_config(raw: object, config_dir: Path, time_split: TimeSplitConfig,) -> GeneticReplayConfig | None:
+    """
+    @brief 解析遗传搜索、因子候选数量和进化策略配置。
+
+    @param raw (object)
+    @param config_dir (Path)
+    @param time_split (TimeSplitConfig)
+    """
     if not isinstance(raw, dict):
         raise ValueError("genetic_search must be an object")
     enabled = raw.get("enabled", False)
@@ -77,6 +84,9 @@ class FactorEvaluationConfig:
     output_root: str = "../data/alpha_evaluation"
 
     def __post_init__(self):
+        """
+        @brief 校验因子评价的样本和分组参数。
+        """
         if not isinstance(self.periods, (list, tuple)) or not self.periods:
             raise ValueError("factor_evaluation.periods must be a non-empty list")
         for value in (*self.periods, self.entry_offset, self.quantiles, self.min_assets):
@@ -92,6 +102,13 @@ class FactorEvaluationConfig:
 
 
 def parse_evaluation_config(raw: object, base_dir: Path, *, time_split: TimeSplitConfig | None = None) -> FactorEvaluationConfig | None:
+    """
+    @brief 解析因子评价选项和未来收益周期。
+
+    @param raw (object)
+    @param base_dir (Path)
+    @param time_split (TimeSplitConfig | None)
+    """
     if not isinstance(raw, dict):
         raise ValueError("factor_evaluation must be an object")
     enabled = raw.get("enabled", False)
@@ -121,6 +138,12 @@ class HistoryBatchConfig:
 
 
 def parse_history_batch_config(raw, config_dir: Path) -> HistoryBatchConfig | None:
+    """
+    @brief 解析历史批量计算的输出及并行设置。
+
+    @param raw (dict[str, Any])
+    @param config_dir (Path)
+    """
     if not isinstance(raw, dict):
         raise ValueError("history_batch must be an object")
     if set(raw) - {"enabled", "workers", "output_root"}:
@@ -148,6 +171,12 @@ class PoolReplayConfig:
 
 
 def parse_factor_pool_config(raw: object, config_dir: Path) -> PoolReplayConfig | None:
+    """
+    @brief 解析冻结因子池回放的文件及运行参数。
+
+    @param raw (object)
+    @param config_dir (Path)
+    """
     if not isinstance(raw, dict):
         raise ValueError("factor_pool must be an object")
     enabled = raw.get("enabled", False)
@@ -167,6 +196,11 @@ def parse_factor_pool_config(raw: object, config_dir: Path) -> PoolReplayConfig 
         raise ValueError("factor_pool.name must be an identifier that does not shadow index columns")
 
     def resolve(value: str) -> Path:
+        """
+        @brief 将因子池回放中的相对路径解析为绝对路径。
+
+        @param value (str)
+        """
         target = Path(value).expanduser()
         return (target if target.is_absolute() else config_dir / target).resolve()
 
@@ -174,6 +208,12 @@ def parse_factor_pool_config(raw: object, config_dir: Path) -> PoolReplayConfig 
 
 
 def validate_pool_replay(raw: dict, setting: ParquetConfig) -> None:
+    """
+    @brief 检查因子池回放配置与其他运行选项是否冲突。
+
+    @param raw (dict)
+    @param setting (ParquetConfig)
+    """
     for branch in ("genetic_search", "expression_iteration", "history_batch", "parquet_import", "factor_evaluation"):
         if raw.get(branch, {}).get("enabled", False):
             raise ValueError(f"factor_pool requires frozen replay; disable {branch}.enabled")

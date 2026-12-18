@@ -83,12 +83,17 @@ class RuntimeConfig:
 
     @property
     def options(self) -> RuntimeOptions:
+        """
+        @brief 返回已解析的运行配置选项。
+        """
         if self._options is not None:
             return self._options
         return _parse_runtime_options(self)
 
     def prepared(self) -> RuntimeConfig:
-        """Resolve an in-memory config once for a single run."""
+        """
+        @brief Resolve an in-memory config once for a single run.
+        """
         if self._options is not None:
             return self
         prepared = replace(self)
@@ -97,6 +102,12 @@ class RuntimeConfig:
 
 
 def _component_settings(raw: dict[str, Any], name: str) -> dict[str, Any]:
+    """
+    @brief 按名称读取并校验运行配置中的分组。
+
+    @param raw (dict[str, Any])
+    @param name (str)
+    """
     section = raw.get(name, {})
     if not isinstance(section, dict) or not isinstance(section.get("enabled", False), bool):
         raise ValueError(f"{name} must be an object with a boolean enabled flag")
@@ -106,7 +117,13 @@ def _component_settings(raw: dict[str, Any], name: str) -> dict[str, Any]:
 def _prepare_training_options(
     config: RuntimeConfig, modeling: dict[str, Any], genetic: GeneticReplayConfig | None,
 ) -> None:
-    """Validate training sources and resolve paths on a private copy of the settings."""
+    """
+    @brief Validate training sources and resolve paths on a private copy of the settings.
+
+    @param config (RuntimeConfig)
+    @param modeling (dict[str, Any])
+    @param genetic (GeneticReplayConfig | None)
+    """
     if "prediction_target" in modeling:
         raise ValueError("prediction_target is assigned by the application")
     factors = modeling.get("factors", {})
@@ -141,6 +158,11 @@ def _prepare_training_options(
 
 
 def _parse_runtime_options(config: RuntimeConfig) -> RuntimeOptions:
+    """
+    @brief 将原始配置解析成各工作流的运行选项。
+
+    @param config (RuntimeConfig)
+    """
     raw, base = config.raw, config.config_dir
     parquet_import = _component_settings(raw, "parquet_import")
     modeling = _component_settings(raw, "modeling")
@@ -190,7 +212,8 @@ def _parse_runtime_options(config: RuntimeConfig) -> RuntimeOptions:
 
 
 def load_runtime_config(path: str | Path) -> RuntimeConfig:
-    """从 JSON 文件加载运行配置，并校验模式及 Parquet 参数。
+    """
+    @brief 从 JSON 文件加载运行配置，并校验模式及 Parquet 参数。
 
     Args:
         path: 配置文件路径，支持 ``~`` 和相对路径。
@@ -201,6 +224,8 @@ def load_runtime_config(path: str | Path) -> RuntimeConfig:
     Raises:
         FileNotFoundError: 配置文件不存在。
         ValueError: 缺少运行模式、模式不支持，或 Parquet 配置无效。
+
+    @param path (str | Path)
     """
     config_path = Path(path).expanduser().resolve()
     if not config_path.is_file():

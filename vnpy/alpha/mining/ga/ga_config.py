@@ -41,6 +41,9 @@ class EvolutionConfig:
     pruning_max_ic_loss: float = 0.005
 
     def __post_init__(self) -> None:
+        """
+        @brief 检查遗传搜索的种群规模、概率和搜索限制。
+        """
         if (isinstance(self.pruning_max_evaluations, bool)
                 or not isinstance(self.pruning_max_evaluations, int)
                 or self.pruning_max_evaluations < 0):
@@ -81,7 +84,12 @@ class EvolutionConfig:
 
 
 def parse_evolution_config(raw: object, *, train_fraction: float) -> EvolutionConfig:
-    """Apply the shared time split to the configured GP parameters."""
+    """
+    @brief Apply the shared time split to the configured GP parameters.
+
+    @param raw (object)
+    @param train_fraction (float)
+    """
     if not isinstance(raw, dict):
         raise ValueError("genetic_search.evolution must be an object")
     if "train_fraction" in raw:

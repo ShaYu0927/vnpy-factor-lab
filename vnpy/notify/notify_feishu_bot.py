@@ -7,12 +7,20 @@ import requests
 
 class FeishuBot:
     def __init__(self, webhook_url: str, secret: str = ""):
+        """
+        @brief 初始化发送飞书文本消息所需的 Webhook 配置。
+
+        @param webhook_url (str)
+        @param secret (str)
+        """
         self.webhook_url = webhook_url
         self.secret = secret
 
     def _gen_sign(self, timestamp: int) -> str:
         """
-        飞书自定义机器人签名
+        @brief 飞书自定义机器人签名
+
+        @param timestamp (int)
         """
         string_to_sign = f"{timestamp}\n{self.secret}"
 
@@ -24,6 +32,11 @@ class FeishuBot:
         return base64.b64encode(hmac_code).decode("utf-8")
 
     def send_text(self, text: str):
+        """
+        @brief 发送文本消息并检查飞书返回结果。
+
+        @param text (str)
+        """
         payload = {
             "msg_type": "text",
             "content": {

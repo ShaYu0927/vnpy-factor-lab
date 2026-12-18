@@ -40,6 +40,14 @@ class AlphaFactorSelector:
         min_assets: int = 2,
         min_observations: int = 20,
     ) -> None:
+        """
+        @brief 配置因子筛选使用的 Rank IC、稳定性和样本阈值。
+
+        @param min_abs_rank_ic (float)
+        @param min_abs_rank_ic_ir (float)
+        @param min_assets (int)
+        @param min_observations (int)
+        """
         if min_abs_rank_ic < 0 or min_abs_rank_ic_ir < 0:
             raise ValueError("factor thresholds must not be negative")
         if min_observations <= 0:
@@ -54,6 +62,12 @@ class AlphaFactorSelector:
         training: pl.DataFrame,
         feature_names: Sequence[str],
     ) -> FactorSelectionResult:
+        """
+        @brief 按训练段统计筛选因子并记录各因子的评价指标。
+
+        @param training (pl.DataFrame)
+        @param feature_names (Sequence[str])
+        """
         report = self.analyzer.evaluate(training, feature_names)
         metrics: list[FactorSelectionMetric] = []
         selected: list[str] = []

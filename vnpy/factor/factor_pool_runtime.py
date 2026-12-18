@@ -24,6 +24,13 @@ if TYPE_CHECKING:
 
 
 def run_pool_replay(runtime: RuntimeConfig, options: PoolReplayConfig, *, replay: Callable[..., dict]) -> dict:
+    """
+    @brief 加载冻结因子池并运行事件驱动的历史回放。
+
+    @param runtime (RuntimeConfig)
+    @param options (PoolReplayConfig)
+    @param replay (Callable[..., dict])
+    """
     settings = runtime.options
     if settings.factor_pool != options:
         validate_pool_replay(runtime.raw, runtime.parquet)

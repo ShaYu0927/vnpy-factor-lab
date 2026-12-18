@@ -26,6 +26,11 @@ class MarketDataRequest:
 
     @classmethod
     def from_config(cls, config: ParquetConfig) -> "MarketDataRequest":
+        """
+        @brief 将运行配置中的行情选项转换为快照加载请求。
+
+        @param config (ParquetConfig)
+        """
         # Only data selection belongs in the cache key, not formulas or batch sizes.
         return cls(
             root=str(Path(config.root).expanduser().resolve()),
@@ -60,18 +65,30 @@ class MarketDataStore:
     """
 
     def __init__(self) -> None:
+        """
+        @brief 初始化共享行情存储和加载状态。
+        """
         self._snapshot: MarketSnapshot | None = None
         # 写入者串行化；读取快照不必等待磁盘 I/O。
         self._load_lock = RLock()
         self._snapshot_lock = RLock()
 
     def snapshot(self) -> MarketSnapshot:
+        """
+        @brief 读取当前已发布的行情快照。
+        """
         with self._snapshot_lock:
             if self._snapshot is None:
                 raise RuntimeError("market data has not been loaded")
             return replace(self._snapshot, frame=self._snapshot.frame.clone())
 
     def load(self, request: MarketDataRequest, *, reload: bool = False) -> MarketLoadResult:
+        """
+        @brief 按请求重用快照或读取并发布新行情。
+
+        @param request (MarketDataRequest)
+        @param reload (bool)
+        """
         # 固定锁顺序：load_lock -> snapshot_lock；读者只获取后者。
         with self._load_lock:
             with self._snapshot_lock:
@@ -97,7 +114,9 @@ class MarketDataStore:
                 return MarketLoadResult(self.snapshot(), reused=False)
 
     def clear(self) -> None:
-        """释放模块持有的引用；正在计算的调用方仍可使用其已取得的快照。"""
+        """
+        @brief 释放模块持有的引用；正在计算的调用方仍可使用其已取得的快照。
+        """
         # 等待已开始的加载完成，再清空，避免清空后被旧加载重新填入。
         with self._load_lock:
             with self._snapshot_lock:

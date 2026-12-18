@@ -13,6 +13,9 @@ from vnpy.alpha.modeling.modeling_sequence import factor_windows
 
 
 def test_windows_follow_shared_sessions_and_preserve_feature_order():
+    """
+    @brief 验证因子窗口遵循共享交易日历及配置列顺序。
+    """
     factors, market = model_frames()
     names = ["factor_2", "factor_1"]
     result = factor_windows(factors.reverse(), market, names, 3)
@@ -28,6 +31,9 @@ def test_windows_follow_shared_sessions_and_preserve_feature_order():
 
 
 def test_no_future_values_or_cross_stock_carry():
+    """
+    @brief 验证窗口避免取用未来数据或其他股票的数据。
+    """
     factors, market = model_frames()
     names = ["factor_1", "factor_2"]
     before = factor_windows(factors, market, names)
@@ -42,6 +48,11 @@ def test_no_future_values_or_cross_stock_carry():
 
 
 def test_transformer_experiment_roundtrip(tmp_path):
+    """
+    @brief 验证 Transformer 可训练、保存、重新加载并复现预测。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    """
     pytest.importorskip("torch")
     factors, market = model_frames()
     factors.write_parquet(tmp_path / "f.parquet")

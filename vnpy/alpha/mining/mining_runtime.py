@@ -20,11 +20,18 @@ class RuntimeAlphas:
     run_path: Path | None = None
 
     def as_config(self) -> list[dict[str, str]]:
+        """
+        @brief 将运行时因子定义整理为配置记录。
+        """
         return [{"name": item.name, "formula": item.formula} for item in self.definitions]
 
 
 def prepare_runtime_alphas(config: RuntimeConfig) -> RuntimeAlphas:
-    """Generate once before data processing and pass the same formulas to import/replay."""
+    """
+    @brief Generate once before data processing and pass the same formulas to import/replay.
+
+    @param config (RuntimeConfig)
+    """
     settings = config.options
     fixed = tuple(Alpha(**item) for item in settings.alphas)
     if len({item.name for item in fixed}) != len(fixed):
@@ -39,6 +46,11 @@ def prepare_runtime_alphas(config: RuntimeConfig) -> RuntimeAlphas:
     logger = get_logger("main.expressions")
 
     def report(batch: GenerationBatch) -> None:
+        """
+        @brief 发布本次候选生成的进度信息。
+
+        @param batch (GenerationBatch)
+        """
         logger.info("[expressions/batch] batch=%d generated=%d attempts=%d duplicates=%d rejected=%s",
                     batch.index, len(batch.candidates), batch.attempts, batch.duplicates, batch.rejected)
 

@@ -19,7 +19,13 @@ def run_synergy(
     config_path: str | Path, *, pool_config: PoolConfig | None = None,
     output_root: str | Path | None = None,
 ) -> Path:
-    """Use runtime market/search settings without starting replay or strategies."""
+    """
+    @brief Use runtime market/search settings without starting replay or strategies.
+
+    @param config_path (str | Path)
+    @param pool_config (PoolConfig | None)
+    @param output_root (str | Path | None)
+    """
     runtime = load_runtime_config(config_path)
     evolution = runtime.options.evolution
     config = pool_config or PoolConfig()
@@ -39,6 +45,13 @@ def run_synergy(
     _write_json(output / "manifest.json", manifest)
 
     def progress(generation: int, created: list[Individual], summary: dict) -> None:
+        """
+        @brief 记录协同池研究的遗传搜索进度。
+
+        @param generation (int)
+        @param created (list[Individual])
+        @param summary (dict)
+        """
         _write_json(output / f"generation_{generation:03d}.json", {
             "summary": summary, "candidates": [item.record() for item in created],
         })
@@ -68,6 +81,9 @@ def run_synergy(
 
 
 def main() -> None:
+    """
+    @brief 读取命令行参数并运行协同因子池研究。
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default=str(DEFAULT_RUNTIME_CONFIG))
     parser.add_argument("--capacity", type=int, default=10)

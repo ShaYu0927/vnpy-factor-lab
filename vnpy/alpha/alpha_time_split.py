@@ -14,6 +14,9 @@ class TimeSplitConfig:
     train_fraction: float = 0.7
 
     def __post_init__(self) -> None:
+        """
+        @brief 校验训练集比例。
+        """
         value = self.train_fraction
         if (
             isinstance(value, bool)
@@ -25,7 +28,11 @@ class TimeSplitConfig:
 
 
 def parse_time_split_config(raw: dict) -> TimeSplitConfig:
-    """Accept the old report setting, but reject conflicting duplicate settings."""
+    """
+    @brief Accept the old report setting, but reject conflicting duplicate settings.
+
+    @param raw (dict)
+    """
     section = raw.get("time_split", {})
     evaluation = raw.get("factor_evaluation", {})
     if not isinstance(section, dict) or not isinstance(evaluation, dict):
@@ -50,6 +57,9 @@ class SessionSplit:
     train_count: int
 
     def __post_init__(self) -> None:
+        """
+        @brief 检查训练和留出日期列表的划分约束。
+        """
         if len(self.sessions) < 2 or not 1 <= self.train_count < len(self.sessions):
             raise ValueError(
                 "time split requires at least one training and one holdout session"
@@ -59,9 +69,17 @@ class SessionSplit:
 
     @property
     def holdout_start(self) -> date | datetime:
+        """
+        @brief 返回第一个留出交易日。
+        """
         return self.sessions[self.train_count]
 
     def dates_for(self, segment: str) -> tuple[date | datetime, ...]:
+        """
+        @brief 返回指定数据段对应的交易日期。
+
+        @param segment (str)
+        """
         if segment == "train":
             return self.sessions[: self.train_count]
         if segment == "holdout":
@@ -71,6 +89,9 @@ class SessionSplit:
         raise ValueError(f"unknown segment: {segment}")
 
     def as_dict(self) -> dict:
+        """
+        @brief 导出交易日切分边界和样本范围信息。
+        """
         dates = [day.isoformat() for day in self.sessions]
         return {
             "calendar": "sorted unique observed dates across the configured stock panel",
@@ -93,5 +114,11 @@ class SessionSplit:
 def build_session_split(
     dates: Iterable[date | datetime], config: TimeSplitConfig
 ) -> SessionSplit:
+    """
+    @brief 从交易日历中确定训练和留出日期边界。
+
+    @param dates (Iterable[date | datetime])
+    @param config (TimeSplitConfig)
+    """
     sessions = tuple(sorted(set(dates)))
     return SessionSplit(sessions, int(len(sessions) * config.train_fraction))

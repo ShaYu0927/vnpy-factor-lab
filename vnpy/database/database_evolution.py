@@ -49,10 +49,10 @@ class EvolutionArchive:
         """
         @brief 初始化归档并记录这次运行使用的行情和时间切分。
 
-        @param path DuckDB 数据库路径。
-        @param snapshot_id 行情缓存快照编号。
-        @param time_split 训练和留出日期范围。
-        @param bars 计算使用的 Polars 行情表。
+        @param path (Path) DuckDB 数据库路径。
+        @param snapshot_id (str | None) 行情缓存快照编号。
+        @param time_split (dict) 训练和留出日期范围。
+        @param bars (pl.DataFrame) 计算使用的 Polars 行情表。
         @return None。
         """
         self.run_id = uuid4().hex
@@ -70,9 +70,19 @@ class EvolutionArchive:
             raise
 
     def __enter__(self):
+        """
+        @brief 进入遗传搜索归档的运行上下文。
+        """
         return self
 
     def __exit__(self, exc_type, exc, traceback) -> None:
+        """
+        @brief 结束归档运行并处理工作线程和连接。
+
+        @param exc_type (type[BaseException] | None)
+        @param exc (BaseException | None)
+        @param traceback (TracebackType | None)
+        """
         try:
             with self._submit_lock:
                 self._closed = True
@@ -82,6 +92,13 @@ class EvolutionArchive:
             self._executor.shutdown()
 
     def _start(self, snapshot_id, time_split, bars) -> None:
+        """
+        @brief 在归档线程建立 DuckDB 连接、初始化表结构并登记本次运行。
+
+        @param snapshot_id (str | None)
+        @param time_split (dict)
+        @param bars (pl.DataFrame)
+        """
         import duckdb
 
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -92,6 +109,13 @@ class EvolutionArchive:
             self._register_run(snapshot_id, time_split, bars)
 
     def _register_run(self, snapshot_id, time_split, bars) -> None:
+        """
+        @brief 登记新运行并关联共享行情快照。
+
+        @param snapshot_id (str)
+        @param time_split (dict)
+        @param bars (pl.DataFrame)
+        """
         with self._transaction():
             self._connection.execute(
                 "INSERT INTO evolution_runs VALUES (?, ?, current_timestamp, NULL, 'running', ?, NULL)",
@@ -115,6 +139,9 @@ class EvolutionArchive:
 
     @contextmanager
     def _transaction(self):
+        """
+        @brief 在事务中执行归档写入并处理回滚。
+        """
         self._connection.execute("BEGIN")
         try:
             yield
@@ -125,6 +152,13 @@ class EvolutionArchive:
             self._connection.execute("COMMIT")
 
     def _insert_frame(self, frame, sql, parameters) -> None:
+        """
+        @brief 将数据表批量写入 DuckDB 目标表。
+
+        @param frame (pl.DataFrame)
+        @param sql (str)
+        @param parameters (Sequence[Any])
+        """
         self._connection.register("batch", frame.to_arrow())
         try:
             self._connection.execute(sql, parameters)
@@ -132,6 +166,12 @@ class EvolutionArchive:
             self._connection.unregister("batch")
 
     def _submit(self, operation, *args) -> None:
+        """
+        @brief 把写入任务提交到有界归档队列。
+
+        @param operation (Callable[..., None])
+        @param args (Any) 可变位置参数。
+        """
         with self._submit_lock:
             if self._closed:
                 raise RuntimeError("evolution archive is closed")
@@ -143,10 +183,25 @@ class EvolutionArchive:
     def record_score(self, fingerprint: str, formula: str, segment: str, fitness: dict, values) -> None:
         """
         @brief 排队保存一次评分及本次计算产生的因子值。
+
+        @param fingerprint (str)
+        @param formula (str)
+        @param segment (str)
+        @param fitness (dict)
+        @param values (pl.DataFrame | None)
         """
         self._submit(self._write_score, fingerprint, formula, segment, fitness, values)
 
     def _write_score(self, fingerprint, formula, segment, fitness, values) -> None:
+        """
+        @brief 归档候选评分和关联的因子数据。
+
+        @param fingerprint (str)
+        @param formula (str)
+        @param segment (str)
+        @param fitness (dict)
+        @param values (pl.DataFrame | None)
+        """
         evaluation_id = uuid4().hex
         with self._transaction():
             self._connection.execute(
@@ -165,6 +220,10 @@ class EvolutionArchive:
     def record_generation(self, event_index: int, summary: dict, candidates: list[dict]) -> None:
         """
         @brief 排队保存一代的摘要、LLM 意见和新出现的候选。
+
+        @param event_index (int)
+        @param summary (dict)
+        @param candidates (list[dict])
         """
         self._submit(
             self._write_generation, event_index, summary.get("generation", event_index),
@@ -172,12 +231,25 @@ class EvolutionArchive:
         )
 
     def _write_generation(self, event_index, generation, summary, candidates) -> None:
+        """
+        @brief 保存当前进化代的统计及候选记录。
+
+        @param event_index (int)
+        @param generation (int)
+        @param summary (str)
+        @param candidates (str)
+        """
         self._connection.execute(
             "INSERT INTO evolution_generations VALUES (?, ?, ?, ?, ?)",
             [self.run_id, event_index, generation, summary, candidates],
         )
 
     def _finish(self, error) -> None:
+        """
+        @brief 记录运行完成状态并关闭归档写入流程。
+
+        @param error (BaseException | None)
+        """
         write_error = next((future.exception() for future in self._pending if future.exception() is not None), None)
         failure = error if error is not None else write_error
         try:
@@ -191,5 +263,8 @@ class EvolutionArchive:
             raise write_error
 
     def _close_connection(self) -> None:
+        """
+        @brief 释放归档线程使用的 DuckDB 连接。
+        """
         if self._connection is not None:
             self._connection.close()

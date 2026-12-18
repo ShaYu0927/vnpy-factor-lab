@@ -15,6 +15,12 @@ _KEY_COLUMNS = ("datetime", "vt_symbol")
 
 
 def _validate_keys(frame: pl.DataFrame, kind: str) -> None:
+    """
+    @brief 检查表内日期和股票键的类型、完整性及唯一性。
+
+    @param frame (pl.DataFrame)
+    @param kind (str)
+    """
     if not isinstance(frame, pl.DataFrame):
         raise TypeError(f"{kind} must be a Polars DataFrame")
     missing = set(_KEY_COLUMNS) - set(frame.columns)
@@ -41,6 +47,9 @@ class MarketFrame:
     frame: pl.DataFrame
 
     def __post_init__(self) -> None:
+        """
+        @brief 校验并规范化行情表。
+        """
         _validate_keys(self.frame, "market")
         if "close" not in self.frame.columns:
             raise ValueError("market is missing columns: close")
@@ -50,10 +59,17 @@ class MarketFrame:
 
     @property
     def sessions(self) -> tuple[date | datetime, ...]:
-        """The observed, sorted trading calendar of the complete stock panel."""
+        """
+        @brief The observed, sorted trading calendar of the complete stock panel.
+        """
         return tuple(self.frame["datetime"].unique().sort().to_list())
 
     def split(self, config: TimeSplitConfig) -> SessionSplit:
+        """
+        @brief 按共享交易日历建立训练段和留出段。
+
+        @param config (TimeSplitConfig)
+        """
         return build_session_split(self.sessions, config)
 
 
@@ -64,6 +80,9 @@ class FactorFrame:
     frame: pl.DataFrame
 
     def __post_init__(self) -> None:
+        """
+        @brief 校验因子表的主键和因子列。
+        """
         _validate_keys(self.frame, "factors")
         frame = self.frame
         for name in self.names:
@@ -77,10 +96,17 @@ class FactorFrame:
 
     @property
     def names(self) -> tuple[str, ...]:
+        """
+        @brief 返回因子表中的因子列名。
+        """
         return tuple(name for name in self.frame.columns if name not in _KEY_COLUMNS)
 
     def require_market_keys(self, market: MarketFrame) -> None:
-        """Reject factor observations without a matching market observation."""
+        """
+        @brief Reject factor observations without a matching market observation.
+
+        @param market (MarketFrame)
+        """
         if self.frame.schema["datetime"] != market.frame.schema["datetime"]:
             raise ValueError(
                 "factor and market datetime columns must use the same type"

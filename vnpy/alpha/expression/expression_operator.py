@@ -40,6 +40,9 @@ class OperatorSpec:
     lookback_rule: LookbackRule = LookbackRule.SAME
 
     def __post_init__(self) -> None:
+        """
+        @brief 校验算子参数数量及其描述是否一致。
+        """
         if not self.name:
             raise ValueError("operator name must not be empty")
         if not self.name.isidentifier():
@@ -57,7 +60,11 @@ class OperatorSpec:
                 raise ValueError("lookback operator must have a final window argument")
 
     def validate_arity(self, argument_count: int) -> None:
-        """Validate the number of arguments supplied to this operator."""
+        """
+        @brief Validate the number of arguments supplied to this operator.
+
+        @param argument_count (int)
+        """
         if not self.min_args <= argument_count <= self.max_args:
             raise ValueError(
                 f"operator {self.name!r} expects "
@@ -70,31 +77,59 @@ class OperatorRegistry:
     """Registry containing all operators allowed in factor expressions."""
 
     def __init__(self) -> None:
+        """
+        @brief 初始化算子注册表。
+        """
         self._operators: dict[str, OperatorSpec] = {}
 
     def register(self, spec: OperatorSpec) -> None:
+        """
+        @brief 注册算子定义。
+
+        @param spec (OperatorSpec)
+        """
         if spec.name in self._operators:
             raise ValueError(f"operator already registered: {spec.name}")
         self._operators[spec.name] = spec
 
     def get(self, name: str) -> OperatorSpec:
+        """
+        @brief 按名称取出已注册的算子。
+
+        @param name (str)
+        """
         try:
             return self._operators[name]
         except KeyError:
             raise KeyError(f"unknown operator: {name}") from None
 
     def contains(self, name: str) -> bool:
+        """
+        @brief 检查指定名称的算子是否已注册。
+
+        @param name (str)
+        """
         return name in self._operators
 
     def __contains__(self, name: str) -> bool:
+        """
+        @brief 支持用 in 检查算子名称。
+
+        @param name (str)
+        """
         return self.contains(name)
 
     def __len__(self) -> int:
+        """
+        @brief 返回已注册的算子数量。
+        """
         return len(self._operators)
 
 
 def create_default_registry() -> OperatorRegistry:
-    """Create the built-in operator registry used by alpha expressions."""
+    """
+    @brief Create the built-in operator registry used by alpha expressions.
+    """
     registry = OperatorRegistry()
     expression = (ArgumentKind.EXPRESSION,)
     binary = (ArgumentKind.VALUE, ArgumentKind.VALUE)

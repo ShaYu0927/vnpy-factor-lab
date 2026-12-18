@@ -19,7 +19,11 @@ _QLIB_OPERATOR_ALIASES: Mapping[str, str] = {
 
 
 def translate_qlib_expression(expression: str) -> str:
-    """Translate the supported Qlib expression syntax to local operators."""
+    """
+    @brief Translate the supported Qlib expression syntax to local operators.
+
+    @param expression (str)
+    """
     translated = re.sub(r"\$([A-Za-z_]\w*)", r"\1", expression)
     for qlib_name, local_name in _QLIB_OPERATOR_ALIASES.items():
         translated = re.sub(
@@ -34,10 +38,19 @@ class QlibDataLoader:
     """Calculate Qlib-style ``fields``/``names`` configs with Polars."""
 
     def __init__(self, config: Mapping[str, FeatureConfig] | None = None) -> None:
+        """
+        @brief 保存 Qlib 风格的特征和标签配置。
+
+        @param config (Mapping[str, FeatureConfig] | None)
+        """
         self.config: dict[str, FeatureConfig] = dict(config or {})
 
     def load(self, df: pl.DataFrame) -> pl.DataFrame:
-        """Return one wide feature matrix keyed by datetime and symbol."""
+        """
+        @brief Return one wide feature matrix keyed by datetime and symbol.
+
+        @param df (pl.DataFrame)
+        """
         if "datetime" not in df.columns:
             raise ValueError("input data must contain 'datetime'")
         symbol_column = self._symbol_column(df)
@@ -75,6 +88,11 @@ class QlibDataLoader:
 
     @staticmethod
     def _symbol_column(df: pl.DataFrame) -> str:
+        """
+        @brief 识别输入表中用于表示股票代码的列。
+
+        @param df (pl.DataFrame)
+        """
         if "vt_symbol" in df.columns:
             return "vt_symbol"
         if "instrument" in df.columns:
@@ -83,6 +101,11 @@ class QlibDataLoader:
 
     @staticmethod
     def _validate_source(df: pl.DataFrame) -> None:
+        """
+        @brief 检查源表用于对齐行情的日期和股票键。
+
+        @param df (pl.DataFrame)
+        """
         duplicates = (
             df.group_by(["datetime", "vt_symbol"])
             .len()
@@ -93,6 +116,13 @@ class QlibDataLoader:
 
     @staticmethod
     def _validate_config(task: str, fields: Sequence[str], names: Sequence[str],) -> None:
+        """
+        @brief 校验表达式与输出名称能逐项对应。
+
+        @param task (str)
+        @param fields (Sequence[str])
+        @param names (Sequence[str])
+        """
         if len(fields) != len(names):
             raise ValueError(
                 f"{task} fields and names must have the same length"

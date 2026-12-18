@@ -25,7 +25,12 @@ class ModelArtifact:
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def predict_frame(self, factors: pl.DataFrame, *, market: pl.DataFrame | None = None) -> pl.DataFrame:
-        """Supply daily factors with their market calendar, or already prepared windows."""
+        """
+        @brief Supply daily factors with their market calendar, or already prepared windows.
+
+        @param factors (pl.DataFrame)
+        @param market (pl.DataFrame | None)
+        """
         from .modeling_dataset import FrameDataset
         from vnpy.alpha.alpha_domain import FactorFrame
 
@@ -62,6 +67,11 @@ class ModelArtifact:
         )
 
     def save(self, path: str | Path) -> None:
+        """
+        @brief 写入训练完成的模型及关联预处理信息。
+
+        @param path (str | Path)
+        """
         output = Path(path).expanduser().resolve()
         output.parent.mkdir(parents=True, exist_ok=True)
         with output.open("wb") as file:
@@ -69,6 +79,11 @@ class ModelArtifact:
 
     @classmethod
     def load(cls, path: str | Path) -> ModelArtifact:
+        """
+        @brief 读取训练产物并恢复用于预测的模型对象。
+
+        @param path (str | Path)
+        """
         with Path(path).expanduser().resolve().open("rb") as file:
             artifact = pickle.load(file)
         if not isinstance(artifact, cls):

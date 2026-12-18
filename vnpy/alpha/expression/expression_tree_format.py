@@ -4,9 +4,21 @@ from .expression_node import Node, OperatorNode
 
 
 def format_tree(tree: Node) -> str:
+    """
+    @brief 将表达式树格式化为便于阅读的多行文本。
+
+    @param tree (Node)
+    """
     lines: list[str] = []
 
     def visit(node: Node, prefix: str, branch: str) -> None:
+        """
+        @brief 按当前深度写入节点并递归遍历子节点。
+
+        @param node (Node)
+        @param prefix (str)
+        @param branch (str)
+        """
         label = node.name if isinstance(node, OperatorNode) else node.to_formula()
         lines.append(prefix + branch + label)
         child_prefix = prefix + ("    " if branch == "└── " else "│   " if branch else "")
@@ -18,10 +30,22 @@ def format_tree(tree: Node) -> str:
 
 
 def describe_changes(parent: Node, child: Node) -> list[str]:
-    """Compare the child with its first parent, without guessing the genetic operation."""
+    """
+    @brief Compare the child with its first parent, without guessing the genetic operation.
+
+    @param parent (Node)
+    @param child (Node)
+    """
     changes: list[str] = []
 
     def compare(before: Node, after: Node, path: str) -> None:
+        """
+        @brief 对比同一位置上的表达式节点及其后代。
+
+        @param before (Node)
+        @param after (Node)
+        @param path (str)
+        """
         if before == after:
             return
         if (isinstance(before, OperatorNode) and isinstance(after, OperatorNode)

@@ -7,7 +7,12 @@ from .dataset_utility import to_datetime
 
 
 def process_drop_na(df: pl.DataFrame, names: list[str] | None = None) -> pl.DataFrame:
-    """Remove rows with missing values"""
+    """
+    @brief Remove rows with missing values
+
+    @param df (pl.DataFrame)
+    @param names (list[str] | None)
+    """
     if names is None:
         names = df.columns[2:-1]
 
@@ -20,7 +25,13 @@ def process_drop_na(df: pl.DataFrame, names: list[str] | None = None) -> pl.Data
 
 
 def process_fill_na(df: pl.DataFrame, fill_value: float, fill_label: bool = True) -> pl.DataFrame:
-    """Fill missing values"""
+    """
+    @brief Fill missing values
+
+    @param df (pl.DataFrame)
+    @param fill_value (float)
+    @param fill_label (bool)
+    """
     if fill_label:
         df = df.fill_null(fill_value)
         df = df.fill_nan(fill_value)
@@ -36,7 +47,13 @@ def process_cs_norm(
     names: list[str],
     method: str         # robust/zscore
 ) -> pl.DataFrame:
-    """Cross-sectional normalization"""
+    """
+    @brief Cross-sectional normalization
+
+    @param df (pl.DataFrame)
+    @param names (list[str])
+    @param method (str)
+    """
     _df: pl.DataFrame = df.fill_nan(None)
 
     # Median method
@@ -80,7 +97,14 @@ def process_robust_zscore_norm(
     fit_end_time: datetime | str | None = None,
     clip_outlier: bool = True
 ) -> pl.DataFrame:
-    """Robust Z-Score normalization"""
+    """
+    @brief Robust Z-Score normalization
+
+    @param df (pl.DataFrame)
+    @param fit_start_time (datetime | str | None)
+    @param fit_end_time (datetime | str | None)
+    @param clip_outlier (bool)
+    """
     _df: pl.DataFrame = df.fill_nan(None)
 
     if fit_start_time and fit_end_time:
@@ -110,7 +134,12 @@ def process_robust_zscore_norm(
 
 
 def process_cs_rank_norm(df: pl.DataFrame, names: list[str]) -> pl.DataFrame:
-    """Cross-sectional rank normalization"""
+    """
+    @brief Cross-sectional rank normalization
+
+    @param df (pl.DataFrame)
+    @param names (list[str])
+    """
     _df: pl.DataFrame = df.fill_nan(None)
 
     _df = _df.with_columns([

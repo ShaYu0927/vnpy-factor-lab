@@ -46,6 +46,12 @@ class AlphaDatasetBuilder:
     """
 
     def __init__(self, horizon: int = 1, entry_offset: int = 1) -> None:
+        """
+        @brief 保存未来收益标签的入场延迟与持有长度。
+
+        @param horizon (int)
+        @param entry_offset (int)
+        """
         if horizon <= 0:
             raise ValueError("horizon must be greater than zero")
         if entry_offset < 0:
@@ -62,7 +68,7 @@ class AlphaDatasetBuilder:
         include_label_dates: bool = False,
     ) -> pl.DataFrame:
         """
-        构建包含因子值和未来收益标签的研究数据集
+        @brief 构建包含因子值和未来收益标签的研究数据集
 
         Args:
             features: AlphaEngine计算得到的因子数据 必须包含 datetime和vt_symbol。
@@ -74,6 +80,11 @@ class AlphaDatasetBuilder:
 
         Raises:
             ValueError: 输入缺少必要字段、存在重复主键或没有因子列。
+
+        @param features (pl.DataFrame)
+        @param prices (pl.DataFrame)
+        @param feature_names (Sequence[str] | None)
+        @param include_label_dates (bool)
         """
 
         keys = ["datetime", "vt_symbol"]
@@ -125,7 +136,7 @@ class AlphaDatasetBuilder:
     @staticmethod
     def _validate_frame(frame: pl.DataFrame, required: Sequence[str], name: str) -> None:
         """
-        检查输入数据的字段和联合主键。
+        @brief 检查输入数据的字段和联合主键。
 
         Args:
             frame: 需要检查的DataFrame。
@@ -134,6 +145,10 @@ class AlphaDatasetBuilder:
 
         Raises:
             ValueError: 缺少必要字段，或者同一股票在同一时间出现多条记录。
+
+        @param frame (pl.DataFrame)
+        @param required (Sequence[str])
+        @param name (str)
         """
         missing = set(required) - set(frame.columns)
         if missing:
@@ -159,6 +174,11 @@ class AlphaAnalyzer:
     """
 
     def __init__(self, min_assets: int = 2) -> None:
+        """
+        @brief 配置横截面评价要求的最少股票数量。
+
+        @param min_assets (int)
+        """
         if min_assets < 2:
             raise ValueError("min_assets must be at least 2")
         self.min_assets = min_assets
@@ -170,7 +190,7 @@ class AlphaAnalyzer:
     ) -> AlphaAnalysisReport:
 
         """
-        评价数据集中的一个或多个Alpha因子。
+        @brief 评价数据集中的一个或多个Alpha因子。
 
         Args:
             dataset: AlphaDatasetBuilder生成的数据集 必须包含 datetime、vt_symbol、label和至少一个因子列。
@@ -180,6 +200,9 @@ class AlphaAnalyzer:
 
         Raises:
             ValueError: 数据集缺少必要字段或没有可评价的因子。
+
+        @param dataset (pl.DataFrame)
+        @param feature_names (Sequence[str] | None)
         """
         required = {"datetime", "vt_symbol", "label"}
         missing = required - set(dataset.columns)
@@ -242,11 +265,21 @@ class AlphaAnalyzer:
 
     @staticmethod
     def _mean(values: np.ndarray) -> float:
+        """
+        @brief 对有效统计值计算均值。
+
+        @param values (np.ndarray)
+        """
         finite = values[np.isfinite(values)]
         return float(finite.mean()) if len(finite) else float("nan")
 
     @classmethod
     def _ir(cls, values: np.ndarray) -> float:
+        """
+        @brief 根据均值及其波动计算信息比率。
+
+        @param values (np.ndarray)
+        """
         finite = values[np.isfinite(values)]
         if len(finite) < 2:
             return float("nan")

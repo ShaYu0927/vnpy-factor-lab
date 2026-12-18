@@ -19,7 +19,11 @@ class AlphaLab:
     """Alpha Research Laboratory"""
 
     def __init__(self, lab_path: str) -> None:
-        """Constructor"""
+        """
+        @brief Constructor
+
+        @param lab_path (str)
+        """
         # Set data paths
         self.lab_path: Path = Path(lab_path)
 
@@ -47,7 +51,11 @@ class AlphaLab:
                 path.mkdir(parents=True)
 
     def save_bar_data(self, bars: list[BarData]) -> None:
-        """Save bar data"""
+        """
+        @brief Save bar data
+
+        @param bars (list[BarData])
+        """
         if not bars:
             return
 
@@ -97,7 +105,14 @@ class AlphaLab:
         start: datetime | str,
         end: datetime | str
     ) -> list[BarData]:
-        """Load bar data"""
+        """
+        @brief Load bar data
+
+        @param vt_symbol (str)
+        @param interval (Interval | str)
+        @param start (datetime | str)
+        @param end (datetime | str)
+        """
         # Convert types
         if isinstance(interval, str):
             interval = Interval(interval)
@@ -158,7 +173,15 @@ class AlphaLab:
         end: datetime | str,
         extended_days: int
     ) -> pl.DataFrame | None:
-        """Load bar data as DataFrame"""
+        """
+        @brief Load bar data as DataFrame
+
+        @param vt_symbols (list[str])
+        @param interval (Interval | str)
+        @param start (datetime | str)
+        @param end (datetime | str)
+        @param extended_days (int)
+        """
         if not vt_symbols:
             return None
 
@@ -242,7 +265,12 @@ class AlphaLab:
         index_symbol: str,
         index_components: dict[str, list[str]]
     ) -> None:
-        """Save index component data"""
+        """
+        @brief Save index component data
+
+        @param index_symbol (str)
+        @param index_components (dict[str, list[str]])
+        """
         file_path: Path = self.component_path.joinpath(f"{index_symbol}")
 
         with shelve.open(str(file_path)) as db:
@@ -255,7 +283,13 @@ class AlphaLab:
         start: datetime | str,
         end: datetime | str
     ) -> dict[datetime, list[str]]:
-        """Load index component data as DataFrame"""
+        """
+        @brief Load index component data as DataFrame
+
+        @param index_symbol (str)
+        @param start (datetime | str)
+        @param end (datetime | str)
+        """
         file_path: Path = self.component_path.joinpath(f"{index_symbol}")
 
         start = to_datetime(start)
@@ -279,7 +313,13 @@ class AlphaLab:
         start: datetime | str,
         end: datetime | str
     ) -> list[str]:
-        """Collect index component symbols"""
+        """
+        @brief Collect index component symbols
+
+        @param index_symbol (str)
+        @param start (datetime | str)
+        @param end (datetime | str)
+        """
         index_components: dict[datetime, list[str]] = self.load_component_data(
             index_symbol,
             start,
@@ -299,7 +339,13 @@ class AlphaLab:
         start: datetime | str,
         end: datetime | str
     ) -> dict[str, list[tuple[datetime, datetime]]]:
-        """Collect index component duration filters"""
+        """
+        @brief Collect index component duration filters
+
+        @param index_symbol (str)
+        @param start (datetime | str)
+        @param end (datetime | str)
+        """
         index_components: dict[datetime, list[str]] = self.load_component_data(
             index_symbol,
             start,
@@ -349,7 +395,15 @@ class AlphaLab:
         size: float,
         pricetick: float
     ) -> None:
-        """Add contract information"""
+        """
+        @brief Add contract information
+
+        @param vt_symbol (str)
+        @param long_rate (float)
+        @param short_rate (float)
+        @param size (float)
+        @param pricetick (float)
+        """
         contracts: dict = {}
 
         if self.contract_path.exists():
@@ -372,7 +426,9 @@ class AlphaLab:
             )
 
     def load_contract_setttings(self) -> dict:
-        """Load contract settings"""
+        """
+        @brief Load contract settings
+        """
         contracts: dict = {}
 
         if self.contract_path.exists():
@@ -382,14 +438,23 @@ class AlphaLab:
         return contracts
 
     def save_dataset(self, name: str, dataset: AlphaDataset) -> None:
-        """Save dataset"""
+        """
+        @brief Save dataset
+
+        @param name (str)
+        @param dataset (AlphaDataset)
+        """
         file_path: Path = self.dataset_path.joinpath(f"{name}.pkl")
 
         with open(file_path, mode="wb") as f:
             pickle.dump(dataset, f)
 
     def load_dataset(self, name: str) -> AlphaDataset | None:
-        """Load dataset"""
+        """
+        @brief Load dataset
+
+        @param name (str)
+        """
         file_path: Path = self.dataset_path.joinpath(f"{name}.pkl")
         if not file_path.exists():
             return None
@@ -399,7 +464,11 @@ class AlphaLab:
             return dataset
 
     def remove_dataset(self, name: str) -> bool:
-        """Remove dataset"""
+        """
+        @brief Remove dataset
+
+        @param name (str)
+        """
         file_path: Path = self.dataset_path.joinpath(f"{name}.pkl")
         if not file_path.exists():
             return False
@@ -408,18 +477,29 @@ class AlphaLab:
         return True
 
     def list_all_datasets(self) -> list[str]:
-        """List all datasets"""
+        """
+        @brief List all datasets
+        """
         return [file.stem for file in self.dataset_path.glob("*.pkl")]
 
     def save_model(self, name: str, model: AlphaModel) -> None:
-        """Save model"""
+        """
+        @brief Save model
+
+        @param name (str)
+        @param model (AlphaModel)
+        """
         file_path: Path = self.model_path.joinpath(f"{name}.pkl")
 
         with open(file_path, mode="wb") as f:
             pickle.dump(model, f)
 
     def load_model(self, name: str) -> AlphaModel | None:
-        """Load model"""
+        """
+        @brief Load model
+
+        @param name (str)
+        """
         file_path: Path = self.model_path.joinpath(f"{name}.pkl")
         if not file_path.exists():
             return None
@@ -429,7 +509,11 @@ class AlphaLab:
             return model
 
     def remove_model(self, name: str) -> bool:
-        """Remove model"""
+        """
+        @brief Remove model
+
+        @param name (str)
+        """
         file_path: Path = self.model_path.joinpath(f"{name}.pkl")
         if not file_path.exists():
             return False
@@ -438,17 +522,28 @@ class AlphaLab:
         return True
 
     def list_all_models(self) -> list[str]:
-        """List all models"""
+        """
+        @brief List all models
+        """
         return [file.stem for file in self.model_path.glob("*.pkl")]
 
     def save_signal(self, name: str, signal: pl.DataFrame) -> None:
-        """Save signal"""
+        """
+        @brief Save signal
+
+        @param name (str)
+        @param signal (pl.DataFrame)
+        """
         file_path: Path = self.signal_path.joinpath(f"{name}.parquet")
 
         signal.write_parquet(file_path)
 
     def load_signal(self, name: str) -> pl.DataFrame | None:
-        """Load signal"""
+        """
+        @brief Load signal
+
+        @param name (str)
+        """
         file_path: Path = self.signal_path.joinpath(f"{name}.parquet")
         if not file_path.exists():
             return None
@@ -456,7 +551,11 @@ class AlphaLab:
         return pl.read_parquet(file_path)
 
     def remove_signal(self, name: str) -> bool:
-        """Remove signal"""
+        """
+        @brief Remove signal
+
+        @param name (str)
+        """
         file_path: Path = self.signal_path.joinpath(f"{name}.parquet")
         if not file_path.exists():
             return False
@@ -465,5 +564,7 @@ class AlphaLab:
         return True
 
     def list_all_signals(self) -> list[str]:
-        """List all signals"""
+        """
+        @brief List all signals
+        """
         return [file.stem for file in self.model_path.glob("*.parquet")]

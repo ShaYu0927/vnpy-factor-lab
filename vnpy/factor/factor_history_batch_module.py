@@ -15,6 +15,11 @@ _REGISTRATION_LOCK = Lock()
 class HistoryBatchModule(BaseModule):
     """在因子工作线程中计算批次，并在因子就绪后通知模型模块。"""
     def handle(self, event: EngineEvent) -> None:
+        """
+        @brief 读取历史因子计算事件并执行批量计算。
+
+        @param event (EngineEvent)
+        """
         if event.event_type != EventType.FACTOR_BATCH_REQUEST:
             return
         target = event.get("response_target") or event.source
@@ -47,7 +52,15 @@ class HistoryBatchModule(BaseModule):
                   {"result": result, "request_id": event.event_id})
 
     def _publish_factors(self, factors, market, output, *, model_config, factor_train_end):
-        """发送当前批次的因子、行情和配置，接收模型模块的输出摘要。"""
+        """
+        @brief 发送当前批次的因子、行情和配置，接收模型模块的输出摘要。
+
+        @param factors (pl.DataFrame)
+        @param market (pl.DataFrame)
+        @param output (Path)
+        @param model_config (Mapping[str, Any])
+        @param factor_train_end (str | None)
+        """
         from vnpy.alpha.modeling.modeling_event_runtime import submit_factor_batch
 
         return submit_factor_batch(
@@ -60,7 +73,11 @@ history_batch_module_entry = make_module_entry(HistoryBatchModule)
 
 
 def register_history_batch_module(engine):
-    """注册并启动因子批量模块；锁防止并发重复注册。"""
+    """
+    @brief 注册并启动因子批量模块；锁防止并发重复注册。
+
+    @param engine (ModuleEngine)
+    """
     with _REGISTRATION_LOCK:
         if not engine.module_exists(FACTOR_BATCH_MODULE):
             if not engine.register_module(FACTOR_BATCH_MODULE, history_batch_module_entry, queue_size=32):
@@ -70,7 +87,18 @@ def register_history_batch_module(engine):
 
 
 def run_batch_via_events(engine, runtime, options, alpha_engine, definitions, *, evaluation=None, modeling=None, pool=None):
-    """发送批量计算请求，并等待与该请求匹配的完成或失败事件。"""
+    """
+    @brief 发送批量计算请求，并等待与该请求匹配的完成或失败事件。
+
+    @param engine (ModuleEngine)
+    @param runtime (RuntimeConfig)
+    @param options (HistoryBatchConfig)
+    @param alpha_engine (AlphaEngine)
+    @param definitions (Sequence[dict])
+    @param evaluation (FactorEvaluationConfig | None)
+    @param modeling (Mapping[str, Any] | None)
+    @param pool (FrozenAlphaPool | None)
+    """
     node = engine.get_module(FACTOR_BATCH_MODULE)
     # 工作线程不能等待自己处理请求，否则会发生死锁。
     if node is not None and node.is_worker_thread():
@@ -86,6 +114,12 @@ def run_batch_via_events(engine, runtime, options, alpha_engine, definitions, *,
     }, source="application")
 
     def receive(ctx, response):
+        """
+        @brief 接收本次历史因子批次计算的事件回复。
+
+        @param ctx (ModuleContext)
+        @param response (EngineEvent)
+        """
         if response.event_type in (EventType.FACTOR_BATCH_COMPLETED, EventType.FACTOR_BATCH_FAILED):
             replies.put(response)
 

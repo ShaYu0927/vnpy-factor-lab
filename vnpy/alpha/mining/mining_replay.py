@@ -16,7 +16,16 @@ from vnpy.config.config_workflow_options import (
 
 
 def select_replay_alphas(candidates: tuple[Individual, ...], fixed: tuple[Alpha, ...], select_top: int, *, diversity: TrainingDiversity | None = None, threshold: float = 0.9, audit: list[dict] | None = None,) -> tuple[tuple[Alpha, ...], list[dict]]:
-    """Use training fitness alone; retain its direction in each exported formula."""
+    """
+    @brief Use training fitness alone; retain its direction in each exported formula.
+
+    @param candidates (tuple[Individual, ...])
+    @param fixed (tuple[Alpha, ...])
+    @param select_top (int)
+    @param diversity (TrainingDiversity | None)
+    @param threshold (float)
+    @param audit (list[dict] | None)
+    """
     fingerprints = {tree_fingerprint(alpha.parse()) for alpha in fixed}
     names = {alpha.name for alpha in fixed}
     selected = []

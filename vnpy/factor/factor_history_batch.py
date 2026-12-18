@@ -18,7 +18,18 @@ from vnpy.datafeed.datafeed_data_market_module import load_market_snapshot
 
 def run_history_batch(runtime, options, engine, definitions, *, module_engine, evaluation=None,
                       on_factors_ready=None, pool: FrozenAlphaPool | None = None) -> dict:
-    """复用行情快照，在内存中计算因子并交给评价和训练模块。"""
+    """
+    @brief 复用行情快照，在内存中计算因子并交给评价和训练模块。
+
+    @param runtime (RuntimeConfig)
+    @param options (HistoryBatchConfig)
+    @param engine (AlphaEngine)
+    @param definitions (Sequence[dict])
+    @param module_engine (ModuleEngine)
+    @param evaluation (FactorEvaluationConfig | None)
+    @param on_factors_ready (Callable[[pl.DataFrame, pl.DataFrame, Path], Mapping[str, Any]] | None)
+    @param pool (FrozenAlphaPool | None)
+    """
     started = perf_counter()
     setting = runtime.parquet
     loaded = load_market_snapshot(module_engine, setting)

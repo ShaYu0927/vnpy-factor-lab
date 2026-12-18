@@ -28,7 +28,11 @@ class ParquetDataFeed:
     """从本地年度 Parquet 文件读取日线数据"""
 
     def __init__(self, root: str | Path) -> None:
-        """初始化数据根目录，并定位实际存放日线文件的目录"""
+        """
+        @brief 初始化数据根目录，并定位实际存放日线文件的目录
+
+        @param root (str | Path)
+        """
         self.logger = get_logger("datafeed.parquet")
         self.root = Path(root).expanduser().resolve()
         self.downloader_dir = self.root / "raw" if (self.root / "raw").is_dir() else None
@@ -46,7 +50,18 @@ class ParquetDataFeed:
         skip_invalid_ohlc: bool = False,
         allow_missing_years: bool = False,
     ) -> Iterator[BarData]:
-        """按时间顺序逐条返回日线；每次只加载一个年份的数据。"""
+        """
+        @brief 按时间顺序逐条返回日线；每次只加载一个年份的数据。
+
+        @param start (str | datetime)
+        @param end (str | datetime)
+        @param symbols (str | Iterable[str] | None)
+        @param markets (str | Iterable[str] | None)
+        @param frequency (str)
+        @param skip_zero_volume (bool)
+        @param skip_invalid_ohlc (bool)
+        @param allow_missing_years (bool)
+        """
         if frequency != "1d":
             raise ValueError("Parquet day_bar files only support frequency='1d'")
 
@@ -125,7 +140,12 @@ class ParquetDataFeed:
             self.logger.warning("No matching daily bars in %s", self.day_bar_dir,)
 
     def iter_batches(self, *, batch_size: int = 10_000, **history_kwargs: Any,) -> Iterator[list[BarData]]:
-        """将逐条读取的日线按指定数量分批返回"""
+        """
+        @brief 将逐条读取的日线按指定数量分批返回
+
+        @param batch_size (int)
+        @param history_kwargs (Any)
+        """
         if batch_size <= 0:
             raise ValueError("batch_size must be greater than zero")
 
@@ -144,7 +164,11 @@ class ParquetDataFeed:
                 yield batch
 
     def load_history(self, **history_kwargs: Any,) -> list[BarData]:
-        """将查询结果全部转为列表，适合数据量较小的调用方。"""
+        """
+        @brief 将查询结果全部转为列表，适合数据量较小的调用方。
+
+        @param history_kwargs (Any)
+        """
         return list(self.iter_history(**history_kwargs))
 
     def load_frame(
@@ -159,10 +183,20 @@ class ParquetDataFeed:
         skip_invalid_ohlc: bool = False,
         allow_missing_years: bool = False,
     ) -> pl.DataFrame:
-        """直接读取为供因子引擎使用的 Polars DataFrame。
+        """
+        @brief 直接读取为供因子引擎使用的 Polars DataFrame。
 
         在 Parquet 扫描阶段过滤日期、股票和无效数据，并选择需要的列。
         最终结果及后续因子计算的中间结果需要能够放入内存。
+
+        @param start (str | datetime)
+        @param end (str | datetime)
+        @param symbols (str | Iterable[str] | None)
+        @param markets (str | Iterable[str] | None)
+        @param frequency (str)
+        @param skip_zero_volume (bool)
+        @param skip_invalid_ohlc (bool)
+        @param allow_missing_years (bool)
         """
         if frequency != "1d":
             raise ValueError("Parquet day_bar files only support frequency='1d'")
@@ -250,7 +284,14 @@ class ParquetDataFeed:
         markets: str | Iterable[str] | None = None,
         allow_missing_years: bool = False,
     ) -> list[Path]:
-        """查找时间范围内各市场的年度文件，并检查缺失年份。"""
+        """
+        @brief 查找时间范围内各市场的年度文件，并检查缺失年份。
+
+        @param start (str | datetime)
+        @param end (str | datetime)
+        @param markets (str | Iterable[str] | None)
+        @param allow_missing_years (bool)
+        """
         start_dt = self._parse_datetime(start)
         end_dt = self._parse_datetime(end)
         market_list = (
@@ -297,7 +338,17 @@ class ParquetDataFeed:
         skip_zero_volume: bool,
         skip_invalid_ohlc: bool,
     ) -> Generator[BarData, None, None]:
-        """读取单个市场的年度文件，并逐条转换为 MarketBar。"""
+        """
+        @brief 读取单个市场的年度文件，并逐条转换为 MarketBar。
+
+        @param path (Path)
+        @param start_date (str)
+        @param end_date (str)
+        @param symbols (list[str])
+        @param frequency (str)
+        @param skip_zero_volume (bool)
+        @param skip_invalid_ohlc (bool)
+        """
         query = self._scan_file(
             path=path,
             start_date=start_date,
@@ -358,7 +409,16 @@ class ParquetDataFeed:
         skip_zero_volume: bool,
         skip_invalid_ohlc: bool,
     ) -> pl.LazyFrame:
-        """建立单文件的惰性扫描，并应用统一的数据过滤条件。"""
+        """
+        @brief 建立单文件的惰性扫描，并应用统一的数据过滤条件。
+
+        @param path (Path)
+        @param start_date (str)
+        @param end_date (str)
+        @param symbols (list[str])
+        @param skip_zero_volume (bool)
+        @param skip_invalid_ohlc (bool)
+        """
         query = pl.scan_parquet(path).filter(
             pl.col("trade_date").is_between(
                 pl.lit(start_date),
@@ -393,7 +453,9 @@ class ParquetDataFeed:
         return query
 
     def _available_files(self) -> dict[tuple[str, int], Path]:
-        """扫描日线目录，建立（市场、年份）到文件路径的映射。"""
+        """
+        @brief 扫描日线目录，建立（市场、年份）到文件路径的映射。
+        """
         files: dict[tuple[str, int], Path] = {}
 
         for path in self.day_bar_dir.glob(
@@ -414,7 +476,11 @@ class ParquetDataFeed:
 
     @staticmethod
     def _resolve_day_bar_dir(root: Path) -> Path:
-        """在常见目录结构中定位包含年度文件的 day_bar 目录。"""
+        """
+        @brief 在常见目录结构中定位包含年度文件的 day_bar 目录。
+
+        @param root (Path)
+        """
         candidates = (
             root,
             root / "day_bar",
@@ -436,7 +502,11 @@ class ParquetDataFeed:
     def _normalize_values(
         values: str | Iterable[str] | None,
     ) -> list[str]:
-        """将逗号分隔字符串或可迭代对象规范为大写字符串列表。"""
+        """
+        @brief 将逗号分隔字符串或可迭代对象规范为大写字符串列表。
+
+        @param values (str | Iterable[str] | None)
+        """
         if values is None:
             return []
 
@@ -457,7 +527,12 @@ class ParquetDataFeed:
         symbols: list[str],
         markets: str | Iterable[str] | None,
     ) -> list[str]:
-        """根据股票代码和显式配置确定需要读取的市场。"""
+        """
+        @brief 根据股票代码和显式配置确定需要读取的市场。
+
+        @param symbols (list[str])
+        @param markets (str | Iterable[str] | None)
+        """
         configured = cls._normalize_values(markets)
         symbol_markets = sorted({
             symbol.partition(".")[0]
@@ -482,7 +557,11 @@ class ParquetDataFeed:
 
     @staticmethod
     def _parse_datetime(value: str | datetime) -> datetime:
-        """将 ISO 格式日期字符串转换为 datetime。"""
+        """
+        @brief 将 ISO 格式日期字符串转换为 datetime。
+
+        @param value (str | datetime)
+        """
         if isinstance(value, datetime):
             return value
 

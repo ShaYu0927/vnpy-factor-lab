@@ -11,6 +11,12 @@ class RegressionEvaluator:
     """Evaluate predictions without coupling metrics to model training."""
 
     def evaluate(self, actual: np.ndarray, predicted: np.ndarray) -> RegressionMetrics:
+        """
+        @brief 比较回归预测与实际收益并计算误差指标。
+
+        @param actual (np.ndarray)
+        @param predicted (np.ndarray)
+        """
         return RegressionMetrics(
             mse=float(mean_squared_error(actual, predicted)),
             r2=float(r2_score(actual, predicted)) if len(actual) >= 2 else float("nan"),
@@ -30,7 +36,13 @@ def evaluate_predictions(
     quantiles: int = 5,
     min_assets: int = 5,
 ) -> PredictionEvaluation:
-    """One evaluator for every model; group returns are label-horizon diagnostics."""
+    """
+    @brief One evaluator for every model; group returns are label-horizon diagnostics.
+
+    @param predictions (pl.DataFrame)
+    @param quantiles (int)
+    @param min_assets (int)
+    """
     if quantiles < 2 or min_assets < 2:
         raise ValueError("quantiles and min_assets must be at least two")
     actual = predictions["label"].to_numpy()

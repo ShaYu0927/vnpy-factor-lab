@@ -25,6 +25,11 @@ class ModelModule(BaseModule):
     """
 
     def handle(self, event: EngineEvent) -> None:
+        """
+        @brief 接收模型或因子批次事件并调度相应的训练。
+
+        @param event (EngineEvent)
+        """
         if event.event_type not in (EventType.MODEL_TRAIN_REQUEST, EventType.FACTOR_BATCH_READY):
             return
 
@@ -63,6 +68,13 @@ class ModelModule(BaseModule):
             )
 
     def _finish_batch(self, result, request, output):
+        """
+        @brief 保存批次训练结果并发送可选的排名回测请求。
+
+        @param result (FittedTrainingResult)
+        @param request (FrameTrainingRequest)
+        @param output (Path)
+        """
         model, predictions = export_batch(result, request, output)
         summary = {"model": model}
         target = request.config.get("prediction_target")
@@ -81,7 +93,9 @@ class ModelModule(BaseModule):
 
     @property
     def training_service(self) -> ModelTrainingService:
-        """Return the injected implementation through the abstract interface."""
+        """
+        @brief Return the injected implementation through the abstract interface.
+        """
         service = self.get_object("training_service")
         if service is None:
             service = DefaultModelTrainingService()

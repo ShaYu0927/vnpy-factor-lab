@@ -18,6 +18,12 @@ class FactorSampleBuilder:
 
     @staticmethod
     def build(bar: Any, batch_result: FactorBatchResult) -> AlphaSample | None:
+        """
+        @brief 从配置给定的字段以及行情构建 Alpha 样本。
+
+        @param bar (Any)
+        @param batch_result (FactorBatchResult)
+        """
         values = batch_result.for_symbol(bar.symbol)
         features = {
             name: float(value.value)

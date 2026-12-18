@@ -27,12 +27,21 @@ from vnpy.alpha.modeling.modeling_workflow import AlphaModelWorkflow, TrainingCo
 
 
 def workflow(model=None, **kwargs):
+    """
+    @brief 构建测试用模型训练流程。
+
+    @param model (AlphaModel | None)
+    @param kwargs (Any) 可变关键字参数。
+    """
     return AlphaModelWorkflow(
         ["factor_1", "factor_2"], horizon=2, model=model or create_model(epochs=1, window_size=3), standardize=True, **kwargs
     )
 
 
 def test_shared_calendar_does_not_jump_missing_stock_endpoints():
+    """
+    @brief 验证缺少某个股票收益端点时不会跨过该日补算。
+    """
     factors, market = model_frames()
     days = market["datetime"].unique().sort().to_list()
     missing = days[3]
@@ -58,6 +67,9 @@ def test_shared_calendar_does_not_jump_missing_stock_endpoints():
 
 
 def test_label_boundaries_and_preprocessor_fit_only_training():
+    """
+    @brief 验证收益标签遵守分段边界，且预处理只用训练段拟合。
+    """
     factors, market = model_frames()
     common = workflow()
     labeled = common.builder.build_frames(factors, market)
@@ -95,14 +107,28 @@ class CustomModel(AlphaModel):
     """Deliberately has no .model object: workflow must honor the public interface."""
 
     def fit(self, dataset):
+        """
+        @brief 实现测试模型的拟合接口。
+
+        @param dataset (FrameDataset)
+        """
         assert dataset.fetch_learn(Segment.TEST).is_empty()
         self.features = dataset.fetch_learn(Segment.TRAIN).columns[2:-1]
 
     def predict(self, dataset, segment):
+        """
+        @brief 生成可预期的测试模型预测值。
+
+        @param dataset (FrameDataset)
+        @param segment (Segment)
+        """
         return dataset.fetch_infer(segment)[self.features[0]].to_numpy()
 
 
 def test_custom_model_uses_public_predict_for_latest_and_history():
+    """
+    @brief 验证自定义模型通过公开推理接口生成最新及历史预测。
+    """
     factors, market = model_frames()
     result = workflow(CustomModel()).run_frames(factors, market)
     latest = factors.filter(pl.col("datetime") == factors["datetime"].max())
@@ -110,6 +136,9 @@ def test_custom_model_uses_public_predict_for_latest_and_history():
 
 
 def test_repeated_training_keeps_previous_artifact_independent():
+    """
+    @brief 验证再次训练不会修改已经生成的模型产物。
+    """
     factors, market = model_frames()
     common = workflow()
     first = common.train_frames(factors, market)
@@ -123,6 +152,9 @@ def test_repeated_training_keeps_previous_artifact_independent():
 
 
 def test_training_only_and_grouped_configuration():
+    """
+    @brief 验证只运行拟合步骤并读取分组式配置。
+    """
     factors, market = model_frames()
     common = AlphaModelWorkflow(
         ["factor_1", "factor_2"],
@@ -136,6 +168,9 @@ def test_training_only_and_grouped_configuration():
 
 
 def test_pool_provenance_cannot_include_validation_or_test():
+    """
+    @brief 验证因子池的筛选历史不能覆盖验证段和测试段。
+    """
     factors, market = model_frames()
     with pytest.raises(ValueError, match="factor selection used data"):
         workflow().run_frames(factors, market, factor_train_end="2026-01-01")
@@ -145,6 +180,9 @@ def test_pool_provenance_cannot_include_validation_or_test():
 
 
 def tiny_market():
+    """
+    @brief 生成用于边界和回测测试的小规模行情表。
+    """
     days = [datetime(2025, 1, 1) + timedelta(days=i) for i in range(4)]
     market = pl.DataFrame(
         {
@@ -163,6 +201,9 @@ def tiny_market():
 
 
 def test_backtest_lags_signal_and_reconciles_cash_costs_and_nav():
+    """
+    @brief 验证回测延迟处理信号，并正确核对费用、现金和净值。
+    """
     market, signal = tiny_market()
     config = RankingBacktestConfig(
         top_k=1,
@@ -187,6 +228,9 @@ def test_backtest_lags_signal_and_reconciles_cash_costs_and_nav():
 
 
 def test_backtest_keeps_blocked_buys_in_cash_and_rejects_missing_held_price():
+    """
+    @brief 验证买入受限时保留现金，并拒绝缺少持仓价格的估值。
+    """
     market, signal = tiny_market()
     config = RankingBacktestConfig(
         top_k=1, rebalance_every=5, buy_cost=0, sell_cost=0, slippage=0
@@ -207,6 +251,9 @@ def test_backtest_keeps_blocked_buys_in_cash_and_rejects_missing_held_price():
 
 
 def test_rank_ic_and_groups_do_not_manufacture_signal_from_ties():
+    """
+    @brief 验证排名并列时不产生虚假的 Rank IC 或分组信号。
+    """
     predictions = pl.DataFrame(
         {
             "datetime": [datetime(2025, 1, 1)] * 5,
@@ -226,6 +273,11 @@ def test_rank_ic_and_groups_do_not_manufacture_signal_from_ties():
 
 
 def test_experiment_writes_reviewable_results_and_failure_manifest(tmp_path):
+    """
+    @brief 验证训练实验保存可检查的产物和失败记录。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    """
     factors, market = model_frames()
     factors.write_parquet(tmp_path / "factors.parquet")
     market.write_parquet(tmp_path / "market.parquet")
@@ -253,6 +305,12 @@ def test_experiment_writes_reviewable_results_and_failure_manifest(tmp_path):
 
 
 def test_experiment_reuses_existing_pool_formulas_without_modifying_pool(tmp_path, monkeypatch):
+    """
+    @brief 验证实验复用冻结池公式且保留源池文件。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     factors, market = model_frames()
     market_path = tmp_path / "market.parquet"
     market.write_parquet(market_path)
@@ -328,6 +386,9 @@ def test_experiment_reuses_existing_pool_formulas_without_modifying_pool(tmp_pat
 
 
 def test_insufficient_history_fails_instead_of_silently_overlapping_splits():
+    """
+    @brief 验证样本不足时报告错误而不重叠日期分段。
+    """
     factors, market = model_frames()
     end = market["datetime"].min() + timedelta(days=7)
     with pytest.raises(ValueError, match="empty after"):

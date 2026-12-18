@@ -31,6 +31,15 @@ class StrategyTemplate(ABC):
         factor_names: Sequence[str] | None = None,
         setting: dict[str, Any] | None = None,
     ) -> None:
+        """
+        @brief 保存策略名称、运行上下文以及启停状态。
+
+        @param strategy_engine (Any)
+        @param strategy_name (str)
+        @param symbols (Sequence[str])
+        @param factor_names (Sequence[str] | None)
+        @param setting (dict[str, Any] | None)
+        """
         self.strategy_engine = strategy_engine
         self.strategy_name = strategy_name
         self.symbols = list(symbols)
@@ -42,17 +51,23 @@ class StrategyTemplate(ABC):
 
     def on_init(self, context: StrategyContext) -> None:
         """
-        Called once before the strategy starts.
+        @brief Called once before the strategy starts.
+
+        @param context (StrategyContext)
         """
 
     def on_start(self, context: StrategyContext) -> None:
         """
-        Called when the strategy is started.
+        @brief Called when the strategy is started.
+
+        @param context (StrategyContext)
         """
 
     def on_stop(self, context: StrategyContext) -> None:
         """
-        Called when the strategy is stopped.
+        @brief Called when the strategy is stopped.
+
+        @param context (StrategyContext)
         """
 
     def on_bar(
@@ -61,9 +76,12 @@ class StrategyTemplate(ABC):
         bar: Any,
     ) -> list[StrategyOutput]:
         """
-        Handle bar event.
+        @brief Handle bar event.
 
         Return strategy signals or target positions.
+
+        @param context (StrategyContext)
+        @param bar (Any)
         """
         return []
 
@@ -74,9 +92,13 @@ class StrategyTemplate(ABC):
         factor_result: Any = None,
     ) -> list[StrategyOutput]:
         """
-        Handle factor event.
+        @brief Handle factor event.
 
         Return strategy signals or target positions.
+
+        @param context (StrategyContext)
+        @param sample (Any)
+        @param factor_result (Any)
         """
         return []
 
@@ -86,7 +108,10 @@ class StrategyTemplate(ABC):
         signal: StrategySignal,
     ) -> list[StrategyOutput]:
         """
-        Handle upstream strategy signal event.
+        @brief Handle upstream strategy signal event.
+
+        @param context (StrategyContext)
+        @param signal (StrategySignal)
         """
         return []
 
@@ -95,10 +120,12 @@ class StrategyTemplate(ABC):
         context: StrategyContext,
     ) -> list[StrategyOutput]:
         """
-        Handle timer event.
+        @brief Handle timer event.
 
         This is useful for daily rebalancing, tail-close strategy,
         scheduled factor calculation, etc.
+
+        @param context (StrategyContext)
         """
         return []
 
@@ -108,9 +135,12 @@ class StrategyTemplate(ABC):
         order: Any,
     ) -> list[StrategyOutput]:
         """
-        Handle order update event.
+        @brief Handle order update event.
 
         Usually used to update internal state.
+
+        @param context (StrategyContext)
+        @param order (Any)
         """
         return []
 
@@ -120,17 +150,23 @@ class StrategyTemplate(ABC):
         trade: Any,
     ) -> list[StrategyOutput]:
         """
-        Handle trade update event.
+        @brief Handle trade update event.
 
         Usually used to update internal state.
+
+        @param context (StrategyContext)
+        @param trade (Any)
         """
         return []
 
     def write_log(self, context: StrategyContext, msg: str) -> None:
         """
-        Write strategy log.
+        @brief Write strategy log.
 
         Logger can be injected through context.params or handled by StrategyEngine.
+
+        @param context (StrategyContext)
+        @param msg (str)
         """
         logger = context.params.get("logger")
 

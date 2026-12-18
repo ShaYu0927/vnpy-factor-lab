@@ -18,10 +18,10 @@ class ChatClient:
         """
         @brief 保存模型服务地址和认证信息。
 
-        @param base_url API 根地址，例如以 /v1 结尾的地址。
-        @param model 服务端模型名称。
-        @param api_key 可选的 Bearer 密钥。
-        @param timeout_seconds HTTP 超时秒数。
+        @param base_url (str) API 根地址，例如以 /v1 结尾的地址。
+        @param model (str) 服务端模型名称。
+        @param api_key (str | None) 可选的 Bearer 密钥。
+        @param timeout_seconds (float) HTTP 超时秒数。
         @return None。
         """
         self.endpoint = base_url.rstrip("/") + "/chat/completions"
@@ -34,7 +34,7 @@ class ChatClient:
         """
         @brief 根据独立配置创建客户端，并从环境变量读取认证密钥。
 
-        @param config 已加载的 LLM 配置。
+        @param config (LlmConfig) 已加载的 LLM 配置。
         @return 配置完成的模型客户端。
         @throws ValueError 指定的密钥环境变量为空。
         """
@@ -48,8 +48,8 @@ class ChatClient:
         """
         @brief 在工作线程提交 HTTP 请求，异步等待模型返回 JSON 文本。
 
-        @param system 系统提示词。
-        @param prompt 用户提示词。
+        @param system (str) 系统提示词。
+        @param prompt (str) 用户提示词。
         @return 模型生成的文本。
         """
         return await asyncio.to_thread(self._complete, system, prompt)
@@ -58,8 +58,8 @@ class ChatClient:
         """
         @brief 执行阻塞式 HTTP 请求并解析模型回复。
 
-        @param system 系统提示词。
-        @param prompt 用户提示词。
+        @param system (str) 系统提示词。
+        @param prompt (str) 用户提示词。
         @return 模型生成的文本。
         """
         headers = {"Content-Type": "application/json"}

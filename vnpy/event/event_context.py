@@ -11,8 +11,13 @@ class ModuleContext:
 
     def __init__(self, module_name: str, engine: Any = None):
         """
+        @brief 初始化模块配置、运行状态和私有对象的存储。
+
         :param module_name: 模块名称，例如 factor / alpha / notify
         :param engine: 模块引擎引用，用于模块内部继续投递事件
+
+        @param module_name (str)
+        @param engine (Any)
         """
         self.module_name = module_name
         self.engine = engine
@@ -28,50 +33,70 @@ class ModuleContext:
 
     def set_config(self, key: str, value: Any) -> None:
         """
-        设置模块配置
+        @brief 设置模块配置
+
+        @param key (str)
+        @param value (Any)
         """
         self.config[key] = value
 
     def get_config(self, key: str, default: Optional[Any] = None) -> Any:
         """
-        获取模块配置
+        @brief 获取模块配置
+
+        @param key (str)
+        @param default (Optional[Any])
         """
         return self.config.get(key, default)
 
     def set_state(self, key: str, value: Any) -> None:
         """
-        设置模块状态
+        @brief 设置模块状态
+
+        @param key (str)
+        @param value (Any)
         """
         self.state[key] = value
 
     def get_state(self, key: str, default: Optional[Any] = None) -> Any:
         """
-        获取模块状态
+        @brief 获取模块状态
+
+        @param key (str)
+        @param default (Optional[Any])
         """
         return self.state.get(key, default)
 
     def set_object(self, key: str, value: Any) -> None:
         """
-        保存模块私有对象
+        @brief 保存模块私有对象
+
+        @param key (str)
+        @param value (Any)
         """
         self.objects[key] = value
 
     def get_object(self, key: str, default: Optional[Any] = None) -> Any:
         """
-        获取模块私有对象
+        @brief 获取模块私有对象
+
+        @param key (str)
+        @param default (Optional[Any])
         """
         return self.objects.get(key, default)
 
     def remove_object(self, key: str) -> None:
         """
-        删除模块私有对象
+        @brief 删除模块私有对象
+
+        @param key (str)
         """
         if key in self.objects:
             del self.objects[key]
 
     def clear(self) -> None:
         """
-        清空模块上下文
+        @brief 清空模块上下文
         """
         self.config.clear()
         self.state.clear()

@@ -31,12 +31,22 @@ class ExpressionAnalyzer:
     """检查表达树是否合法，并推导计算所需的数据条件。"""
 
     def __init__(self, registry: OperatorRegistry | None = None) -> None:
+        """
+        @brief 保存表达式分析使用的算子注册表。
+
+        @param registry (OperatorRegistry | None)
+        """
         # 算子注册表提供参数类型、参数数量、类别和回看规则。
         # 未传入时，使用默认注册表。
         self.registry = registry or create_default_registry()
 
     def analyze(self, node: Node, available_fields: set[str] | None = None,) -> ExpressionAnalysis:
-        """分析整棵树；可选传入实际行情中可用的字段集合。"""
+        """
+        @brief 分析整棵树；可选传入实际行情中可用的字段集合。
+
+        @param node (Node)
+        @param available_fields (set[str] | None)
+        """
         analysis = self._analyze_node(node, available_fields)
 
         # 因子至少需要依赖一个行情字段，不能只是纯常量表达式。
@@ -48,7 +58,12 @@ class ExpressionAnalyzer:
         return analysis
 
     def _analyze_node(self, node: Node, available_fields: set[str] | None,) -> ExpressionAnalysis:
-        """递归分析节点：先分析子节点，再汇总父节点的属性。"""
+        """
+        @brief 递归分析节点：先分析子节点，再汇总父节点的属性。
+
+        @param node (Node)
+        @param available_fields (set[str] | None)
+        """
 
         if isinstance(node, FieldNode):
             # 禁止直接引用这些未来标签字段，降低未来信息泄漏风险。
@@ -182,7 +197,12 @@ class ExpressionAnalyzer:
 
     @staticmethod
     def _validate_arguments(node: OperatorNode, kinds: tuple[ArgumentKind, ...],) -> None:
-        """检查各参数是否符合算子声明的类型要求。"""
+        """
+        @brief 检查各参数是否符合算子声明的类型要求。
+
+        @param node (OperatorNode)
+        @param kinds (tuple[ArgumentKind, ...])
+        """
         if not kinds:
             return
 
@@ -220,7 +240,11 @@ class ExpressionAnalyzer:
 
     @staticmethod
     def _window_value(node: Node) -> int:
-        """提取窗口长度；普通常量必须是正整数，且不能是布尔值。"""
+        """
+        @brief 提取窗口长度；普通常量必须是正整数，且不能是布尔值。
+
+        @param node (Node)
+        """
         if isinstance(node, WindowNode):
             # 专用窗口节点直接返回数值；
             # 这里依赖 WindowNode 自身保证 value 合法。

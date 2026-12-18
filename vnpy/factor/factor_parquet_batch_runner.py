@@ -11,6 +11,11 @@ from vnpy.datafeed.datafeed_data_parquet_feed import ParquetDataFeed
 
 
 def _resolve_output_root(options):
+    """
+    @brief 按配置解析逐日行情存储的目录。
+
+    @param options (Mapping[str, Any])
+    """
     project = Path(__file__).resolve().parents[2]
     root = Path(options.get("root", "data/local_market"))
     if not root.is_absolute():
@@ -19,7 +24,13 @@ def _resolve_output_root(options):
 
 
 def import_parquet_history(config, options, *, feed=None):
-    """Read Parquet history and save daily Parquet files; return snapshot metadata."""
+    """
+    @brief Read Parquet history and save daily Parquet files; return snapshot metadata.
+
+    @param config (ParquetConfig)
+    @param options (Mapping[str, Any])
+    @param feed (ParquetDataFeed | None)
+    """
     logger = get_logger("main.parquet_import")
     symbols = [
         item.strip()
@@ -85,7 +96,12 @@ def import_parquet_history(config, options, *, feed=None):
 
 
 def calculate_imported_alphas(snapshot, engine) -> Path:
-    """Evaluate a complete import snapshot, including cross-date rolling history."""
+    """
+    @brief Evaluate a complete import snapshot, including cross-date rolling history.
+
+    @param snapshot (Mapping[str, Any])
+    @param engine (AlphaEngine)
+    """
     store = DailyMarketStore(snapshot["root"])
     history_dates = len(list(store.root.glob("????-??-??.parquet")))
     frame = store.load_window(snapshot["latest_date"], history_dates=history_dates)

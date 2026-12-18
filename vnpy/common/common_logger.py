@@ -20,10 +20,20 @@ class ConsoleFormatter(logging.Formatter):
               logging.ERROR: "31", logging.CRITICAL: "35"}
 
     def __init__(self, *, color: bool = False) -> None:
+        """
+        @brief 初始化终端日志的颜色和前缀选项。
+
+        @param color (bool)
+        """
         super().__init__(datefmt="%H:%M:%S")
         self.color = color
 
     def format(self, record: logging.LogRecord) -> str:
+        """
+        @brief 格式化日志级别、正文和异常信息。
+
+        @param record (logging.LogRecord)
+        """
         component = record.name.removeprefix(f"{_APP_LOGGER_NAME}.")
         component += " " * max(0, 22 - _display_width(component))
         prefix = (f"{self.formatTime(record, self.datefmt)}.{int(record.msecs):03d} | "
@@ -39,6 +49,11 @@ class ConsoleFormatter(logging.Formatter):
 
 
 def _cell(value) -> str:
+    """
+    @brief 将值格式化为适合日志表格的单元格文本。
+
+    @param value (object)
+    """
     if value is None:
         return "null"
     if isinstance(value, datetime):
@@ -55,13 +70,25 @@ def _cell(value) -> str:
 
 
 def _display_width(value: str) -> int:
+    """
+    @brief 计算字符串在终端中的显示宽度。
+
+    @param value (str)
+    """
     return sum(0 if unicodedata.combining(char) else
                2 if unicodedata.east_asian_width(char) in {"F", "W"} else 1
                for char in value)
 
 
 def _table_pages(frame, *, title: str, max_rows: int | None, page_size: int):
-    """Render bounded pages without changing global Polars display settings."""
+    """
+    @brief Render bounded pages without changing global Polars display settings.
+
+    @param frame (pl.DataFrame)
+    @param title (str)
+    @param max_rows (int | None)
+    @param page_size (int)
+    """
     if max_rows is not None and (isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows < 0):
         raise ValueError("max_rows must be a nonnegative integer or None")
     if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size <= 0:
@@ -81,6 +108,12 @@ def _table_pages(frame, *, title: str, max_rows: int | None, page_size: int):
                   for index, header in enumerate(headers)]
 
         def line(row, widths=widths):
+            """
+            @brief 按对齐后的列宽拼出一行表格文本。
+
+            @param row (Sequence[str])
+            @param widths (Sequence[int])
+            """
             return "| " + " | ".join(
                 value + " " * (width - _display_width(value))
                 for value, width in zip(row, widths, strict=True)
@@ -98,7 +131,16 @@ def _table_pages(frame, *, title: str, max_rows: int | None, page_size: int):
 
 def log_table(frame, *, title: str = "Table", logger: logging.Logger | None = None,
               max_rows: int | None = 5, page_size: int = 100, level: int = logging.INFO) -> None:
-    """Log a DataFrame preview, or all rows when max_rows=None."""
+    """
+    @brief Log a DataFrame preview, or all rows when max_rows=None.
+
+    @param frame (pl.DataFrame)
+    @param title (str)
+    @param logger (logging.Logger | None)
+    @param max_rows (int | None)
+    @param page_size (int)
+    @param level (int)
+    """
     target = logger if logger is not None else get_logger()
     if target.isEnabledFor(level):
         for page in _table_pages(frame, title=title, max_rows=max_rows, page_size=page_size):
@@ -107,7 +149,15 @@ def log_table(frame, *, title: str = "Table", logger: logging.Logger | None = No
 
 def print_table(frame, *, title: str = "Table", max_rows: int | None = None,
                 page_size: int = 100, stream=None) -> int:
-    """Write readable pages directly; full tables do not fill the log queue."""
+    """
+    @brief Write readable pages directly; full tables do not fill the log queue.
+
+    @param frame (pl.DataFrame)
+    @param title (str)
+    @param max_rows (int | None)
+    @param page_size (int)
+    @param stream (TextIO | None)
+    """
     destination = stream if stream is not None else sys.stdout
     for page in _table_pages(frame, title=title, max_rows=max_rows, page_size=page_size):
         destination.write(page + "\n")
@@ -117,7 +167,14 @@ def print_table(frame, *, title: str = "Table", max_rows: int | None = None,
 
 def print_market_table(engine, *, output_path: str | Path | None = None,
                        max_rows: int | None = None, page_size: int = 100) -> int:
-    """Print the global market snapshot, or export every row as TSV."""
+    """
+    @brief Print the global market snapshot, or export every row as TSV.
+
+    @param engine (ModuleEngine)
+    @param output_path (str | Path | None)
+    @param max_rows (int | None)
+    @param page_size (int)
+    """
     # Local import keeps general logging independent of market module startup.
     from vnpy.datafeed.datafeed_data_market_module import print_market_table as print_snapshot
     return print_snapshot(engine, output_path=output_path, max_rows=max_rows, page_size=page_size)
@@ -131,6 +188,15 @@ class DateSizeRotatingFileHandler(RotatingFileHandler):
     """
 
     def __init__(self, log_dir: str, app_name: str, max_bytes: int = 10 * 1024 * 1024, backup_count: int = 10, encoding: str = "utf-8",):
+        """
+        @brief 配置日志目录、轮转限制和归档保留数量。
+
+        @param log_dir (str)
+        @param app_name (str)
+        @param max_bytes (int)
+        @param backup_count (int)
+        @param encoding (str)
+        """
         self.log_dir = Path(log_dir)
         self.app_name = app_name
         self.current_date = self._today()
@@ -146,15 +212,23 @@ class DateSizeRotatingFileHandler(RotatingFileHandler):
         )
 
     def _today(self) -> str:
+        """
+        @brief 返回当前日志文件使用的日期。
+        """
         return datetime.now().strftime("%Y%m%d")
 
     def _build_filename(self) -> str:
+        """
+        @brief 按日期和轮转序号生成日志路径。
+        """
         self.log_dir.mkdir(parents=True, exist_ok=True)
         return str(self.log_dir / f"{self.app_name}_{self.current_date}.log")
 
     def shouldRollover(self, record: logging.LogRecord) -> int:
         """
-        Rollover when date changes or file size exceeds maxBytes.
+        @brief Rollover when date changes or file size exceeds maxBytes.
+
+        @param record (logging.LogRecord)
         """
 
         if self._today() != self.current_date:
@@ -164,7 +238,7 @@ class DateSizeRotatingFileHandler(RotatingFileHandler):
 
     def doRollover(self) -> None:
         """
-        If date changes, switch to a new dated log file.
+        @brief If date changes, switch to a new dated log file.
         Otherwise, use normal size-based rollover.
         """
 
@@ -194,10 +268,19 @@ _OUTPUT_HANDLERS: list[logging.Handler] = []
 
 def init_global_logger(app_name: str = "quant", log_dir: str = "logs", level: int = logging.INFO, max_bytes: int = 10 * 1024 * 1024, backup_count: int = 10, enable_console: bool = True, enable_file: bool = True, color: bool | None = None,) -> logging.Logger:
     """
-    Initialize global logger.
+    @brief Initialize global logger.
 
     This function should be called once in vnpy_main.py.
     Other modules should only call get_logger().
+
+    @param app_name (str)
+    @param log_dir (str)
+    @param level (int)
+    @param max_bytes (int)
+    @param backup_count (int)
+    @param enable_console (bool)
+    @param enable_file (bool)
+    @param color (bool | None)
     """
 
     global _APP_LOGGER_NAME
@@ -269,11 +352,13 @@ def init_global_logger(app_name: str = "quant", log_dir: str = "logs", level: in
 
 def get_logger(name: str | None = None) -> logging.Logger:
     """
-    Get logger by module name.
+    @brief Get logger by module name.
 
     Example:
         logger = get_logger("risk.engine")
         logger.info("risk engine started")
+
+    @param name (str | None)
     """
 
     if not _LOGGER_INITIALIZED:
@@ -289,7 +374,7 @@ def get_logger(name: str | None = None) -> logging.Logger:
 
 def shutdown_global_logger() -> None:
     """
-    Stop queue listener and flush remaining logs.
+    @brief Stop queue listener and flush remaining logs.
     """
 
     global _QUEUE_LISTENER
@@ -318,16 +403,51 @@ def shutdown_global_logger() -> None:
                 handler.close()
 
 def debug(message: str, *args, **kwargs) -> None:
+    """
+    @brief 以 DEBUG 级别记录日志。
+
+    @param message (str)
+    @param args (Any) 可变位置参数。
+    @param kwargs (Any) 可变关键字参数。
+    """
     get_logger().debug(message, *args, **kwargs)
 
 def info(message: str, *args, **kwargs) -> None:
+    """
+    @brief 以 INFO 级别记录日志。
+
+    @param message (str)
+    @param args (Any) 可变位置参数。
+    @param kwargs (Any) 可变关键字参数。
+    """
     get_logger().info(message, *args, **kwargs)
 
 def warning(message: str, *args, **kwargs) -> None:
+    """
+    @brief 以 WARNING 级别记录日志。
+
+    @param message (str)
+    @param args (Any) 可变位置参数。
+    @param kwargs (Any) 可变关键字参数。
+    """
     get_logger().warning(message, *args, **kwargs)
 
 def error(message: str, *args, **kwargs) -> None:
+    """
+    @brief 以 ERROR 级别记录日志。
+
+    @param message (str)
+    @param args (Any) 可变位置参数。
+    @param kwargs (Any) 可变关键字参数。
+    """
     get_logger().error(message, *args, **kwargs)
 
 def exception(message: str, *args, **kwargs) -> None:
+    """
+    @brief 记录错误日志及当前异常栈。
+
+    @param message (str)
+    @param args (Any) 可变位置参数。
+    @param kwargs (Any) 可变关键字参数。
+    """
     get_logger().exception(message, *args, **kwargs)

@@ -24,7 +24,7 @@ class ExpressionCompiler:
 
     def compile(self, node: Node) -> str:
         """
-        递归编译一个表达树节点。
+        @brief 递归编译一个表达树节点。
 
         Args:
             node: 待编译的字段、常量、窗口或算子节点
@@ -35,6 +35,8 @@ class ExpressionCompiler:
         Raises:
             TypeError: 节点类型不受支持
             ValueError: 加减乘除或幂运算的参数数量不是两个
+
+        @param node (Node)
         """
         # 字段节点直接返回字段名称，例如 "close"、"volume"。
         if isinstance(node, FieldNode):
@@ -90,12 +92,14 @@ class ExpressionCompiler:
 
 def compile_expression(node: Node) -> str:
     """
-    将已经校验的表达树编译为 Alpha 引擎可执行的公式字符串。
+    @brief 将已经校验的表达树编译为 Alpha 引擎可执行的公式字符串。
 
     Args:
         node: 表达树的根节点。
 
     Returns:
         完整的 DSL 公式字符串；本函数不执行该公式。
+
+    @param node (Node)
     """
     return ExpressionCompiler().compile(node)

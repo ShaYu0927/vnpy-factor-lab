@@ -11,17 +11,24 @@ class EventDispatcher:
 
     def __init__(self, registry: ModuleRegistry):
         """
+        @brief 配置从模块注册表查找事件投递目标的分发器。
+
         :param registry: 模块注册表
+
+        @param registry (ModuleRegistry)
         """
         self._registry = registry
 
     def post_event(self, target: str, event: EngineEvent) -> bool:
         """
-        向指定模块投递事件
+        @brief 向指定模块投递事件
 
         :param target: 目标模块名，例如 factor / alpha / notify
         :param event: 要投递的事件
         :return: True 投递成功 False 投递失败
+
+        @param target (str)
+        @param event (EngineEvent)
         """
         if not target:
             print("[EventDispatcher] post_event failed: target is empty")
@@ -37,7 +44,9 @@ class EventDispatcher:
 
     def post_event_by_target(self, event: EngineEvent) -> bool:
         """
-        根据 event.target 投递事件
+        @brief 根据 event.target 投递事件
+
+        @param event (EngineEvent)
         """
         if not event.target:
             print("[EventDispatcher] post_event_by_target failed: event.target is empty")
@@ -51,11 +60,14 @@ class EventDispatcher:
         exclude_source: bool = True,
     ) -> int:
         """
-        广播事件给所有模块
+        @brief 广播事件给所有模块
 
         :param event: 要广播的事件
         :param exclude_source: 是否跳过事件来源模块
         :return: 成功投递的模块数量
+
+        @param event (EngineEvent)
+        @param exclude_source (bool)
         """
         success_count = 0
 
@@ -80,6 +92,8 @@ class EventDispatcher:
 
     def module_exists(self, name: str) -> bool:
         """
-        判断模块是否存在。
+        @brief 判断模块是否存在。
+
+        @param name (str)
         """
         return self._registry.exists(name)

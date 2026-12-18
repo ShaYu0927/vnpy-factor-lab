@@ -35,7 +35,7 @@ class ApplicationRuntime:
         """
         @brief 初始化应用运行时和 Parquet 行情回放器。
 
-        @param module_engine 可选的事件引擎，传入 None 时创建一个新引擎。
+        @param module_engine (ModuleEngine | None) 可选的事件引擎，传入 None 时创建一个新引擎。
         @return None。
         """
         self.module_engine = module_engine if module_engine is not None else ModuleEngine()
@@ -53,9 +53,9 @@ class ApplicationRuntime:
         """
         @brief 退出运行上下文并清理资源。
 
-        @param exc_type 上下文中抛出的异常类型，正常退出时为 None。
-        @param exc_value 异常实例，正常退出时为 None。
-        @param traceback 异常回溯，正常退出时为 None。
+        @param exc_type (type[BaseException] | None) 上下文中抛出的异常类型，正常退出时为 None。
+        @param exc_value (BaseException | None) 异常实例，正常退出时为 None。
+        @param traceback (TracebackType | None) 异常回溯，正常退出时为 None。
         @return None，原异常继续向调用方传播。
         """
         self.close()
@@ -75,7 +75,7 @@ class ApplicationRuntime:
         """
         @brief 根据配置执行因子池回放、GP 搜索、历史批量计算、Parquet 导入或普通回放。
 
-        @param config 本次运行的行情、因子及工作流配置。
+        @param config (RuntimeConfig) 本次运行的行情、因子及工作流配置。
         @return 所选分支的结果字典。GP 分支在 genetic_search 键下返回
             EvolutionResult。仅执行 Parquet 导入及因子计算时返回 None。
         """
@@ -137,7 +137,11 @@ class ApplicationRuntime:
         return result
 
     def _run_training(self, config: RuntimeConfig) -> dict:
-        """固定公式、已有池和本次搜索产生的池共用同一批量训练流程。"""
+        """
+        @brief 固定公式、已有池和本次搜索产生的池共用同一批量训练流程。
+
+        @param config (RuntimeConfig)
+        """
         options = config.options
         modeling = options.modeling
         # 在耗时的搜索与可选评价前检查训练依赖。

@@ -6,6 +6,11 @@ import polars as pl
 
 
 def with_history_counts(market: pl.DataFrame) -> pl.DataFrame:
+    """
+    @brief 统计每只股票截至当前行已积累的历史观测数。
+
+    @param market (pl.DataFrame)
+    """
     return market.sort(["vt_symbol", "datetime"]).with_columns(
         pl.col("datetime").cum_count().over("vt_symbol").alias("history_bars"),
     )
@@ -15,16 +20,29 @@ def eligible_samples(
     frame: pl.DataFrame, *, input_days: int, lookback: int,
     min_assets: int, train_end=None,
 ) -> tuple[pl.DataFrame, dict]:
-    """Input columns: date, asset, exit_date, label, factor, history_bars.
+    """
+    @brief Input columns: date, asset, exit_date, label, factor, history_bars.
 
     Row losses are exclusive. Day losses count dates disappearing entirely at
     that stage; a date that loses only some stocks remains for subsequent stages.
     Constant-factor/return and insufficient-asset day counts can overlap.
+
+    @param frame (pl.DataFrame)
+    @param input_days (int)
+    @param lookback (int)
+    @param min_assets (int)
+    @param train_end (date | datetime | None)
     """
     current = frame
     counts = {"input_rows": frame.height, "input_days": input_days, "lookback": lookback}
 
     def retain(condition: pl.Expr, reason: str) -> None:
+        """
+        @brief 保留符合条件的样本并记录本步骤剔除的行数。
+
+        @param condition (pl.Expr)
+        @param reason (str)
+        """
         nonlocal current
         before_rows = current.height
         before_days = current["date"].n_unique()

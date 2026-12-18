@@ -95,11 +95,16 @@ class AlphaDefinition:
     @classmethod
     def from_tree(cls, name: str, tree: Node, available_fields: set[str] | None = None, version: str = "1",) -> AlphaDefinition:
         """
-        根据领域表达树创建可执行的AlphaDefinition。
+        @brief 根据领域表达树创建可执行的AlphaDefinition。
 
         该方法会先分析表达树，再把表达树编译为底层可执行表达式。
         推荐优先使用该方法创建AlphaDefinition,因为lookback会根据
         表达树自动推导，不需要调用方手动填写。
+
+        @param name (str)
+        @param tree (Node)
+        @param available_fields (set[str] | None)
+        @param version (str)
         """
         from vnpy.alpha.expression.expression_analyzer import ExpressionAnalyzer
         from vnpy.alpha.expression.expression_compiler import compile_expression
@@ -114,7 +119,7 @@ class AlphaDefinition:
 
     def __post_init__(self) -> None:
         """
-        在AlphaDefinition创建完成后验证名称、lookback和表达式安全性。
+        @brief 在AlphaDefinition创建完成后验证名称、lookback和表达式安全性。
         验证内容包括：
         1. Alpha名称必须是合法标识符;
         2. lookback至少为1;
@@ -151,7 +156,7 @@ class AlphaDefinition:
     @property
     def uses_cross_section(self) -> bool:
         """
-        判断Alpha公式是否使用了截面算子。
+        @brief 判断Alpha公式是否使用了截面算子。
         截面算子需要同时获得同一时间点多只股票的数据。例如：
             cs_rank(close)
         需要比较同一天所有股票的close,因此不能逐只股票独立计算。
@@ -172,7 +177,7 @@ class AlphaDefinition:
 
 def _parse_expression(expression: str) -> ast.Expression:
     """
-    将Alpha公式字符串解析成Python表达式AST。
+    @brief 将Alpha公式字符串解析成Python表达式AST。
     使用mode="eval"表示只允许输入一条表达式,而不是多条Python语句
     合法示例：
         close / ts_delay(close, 5) - 1
@@ -187,6 +192,8 @@ def _parse_expression(expression: str) -> ast.Expression:
     Raises:
         ValueError:
             表达式存在Python语法错误。
+
+    @param expression (str)
     """
     try:
         return ast.parse(expression, mode="eval")
@@ -195,6 +202,11 @@ def _parse_expression(expression: str) -> ast.Expression:
 
 
 def _integer_literal(node: ast.expr) -> int | None:
+    """
+    @brief 读取整数常量节点并返回其整数值。
+
+    @param node (ast.expr)
+    """
     if isinstance(node, ast.Constant) and isinstance(node.value, int) and not isinstance(node.value, bool):
         return node.value
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub) and isinstance(node.operand, ast.Constant):

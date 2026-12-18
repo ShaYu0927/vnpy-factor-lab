@@ -30,6 +30,9 @@ SYMBOLS = tuple(f"SHSE.{600000 + i}" for i in range(4))
 
 
 def payload():
+    """
+    @brief 构造冻结因子池的测试配置。
+    """
     return {
         "schema_version": 1, "mode": "ga_candidate_pool_selection", "version": 2,
         "inference_ready": False,  # Existing research artifacts remain loadable.
@@ -41,10 +44,20 @@ def payload():
 
 
 def frozen(value=None):
+    """
+    @brief 从测试配置创建冻结因子池。
+
+    @param value (dict | None)
+    """
     return FrozenAlphaPool.from_bytes(json.dumps(payload() if value is None else value).encode())
 
 
 def bars(day):
+    """
+    @brief 生成供回放的测试行情。
+
+    @param day (int)
+    """
     at = datetime(2026, 1, day)
     return [MarketBar(symbol=symbol, bob=at, open=10 + i + day, high=11 + i + day,
                       low=9 + i + day, close=10 + i + day, volume=[100, 500, 200, 700][i], frequency="1d")
@@ -52,6 +65,11 @@ def bars(day):
 
 
 def service(pool=None):
+    """
+    @brief 构建冻结因子回放使用的因子服务。
+
+    @param pool (FrozenAlphaPool | None)
+    """
     return RealtimeAlphaService(
         BarCache(maxlen=3), AlphaSampleCache(), frequency="1d", universe=SYMBOLS,
         factor_pool=pool or frozen(), pool_factor_name="combined",
@@ -59,6 +77,9 @@ def service(pool=None):
 
 
 def test_research_and_runtime_normalization_match_on_identical_cross_sections():
+    """
+    @brief 验证研究和在线计算对同一横截面得到相同的归一化结果。
+    """
     engine = service()
     market = engine.alpha_engine.from_bars({symbol: [bars(day)[i] for day in range(1, 7)]
                                            for i, symbol in enumerate(SYMBOLS)})
@@ -91,6 +112,9 @@ def test_research_and_runtime_normalization_match_on_identical_cross_sections():
 
 
 def test_incomplete_and_invalid_sections_never_publish_partial_or_stale_combinations():
+    """
+    @brief 验证不完整或无效的截面不会发布部分结果或旧结果。
+    """
     engine = service()
     engine.on_bars(bars(1))
     engine.on_bars(bars(2))
@@ -112,6 +136,9 @@ def test_incomplete_and_invalid_sections_never_publish_partial_or_stale_combinat
 
 
 def test_constant_factors_fail_the_whole_section_and_unchecked_cache_access_is_rejected():
+    """
+    @brief 验证常量因子使截面计算失败，并拒绝未校验的缓存访问。
+    """
     value = payload()
     value["alphas"][1]["formula"] = "close - close"
     engine = service(frozen(value))
@@ -134,6 +161,11 @@ def test_constant_factors_fail_the_whole_section_and_unchecked_cache_access_is_r
     lambda p: p["alphas"][0].update(formula="Mean(close, 10)"),
 ])
 def test_incompatible_frozen_pool_fails_before_replay(change):
+    """
+    @brief 验证不兼容的冻结因子池在开始回放前失败。
+
+    @param change (Callable[[dict], None])
+    """
     value = payload()
     change(value)
     with pytest.raises(ValueError):
@@ -145,6 +177,11 @@ def test_incompatible_frozen_pool_fails_before_replay(change):
     {"optional_names": ["price"]},
 ])
 def test_pool_service_rejects_ambiguous_configuration(options):
+    """
+    @brief 验证因子服务拒绝含义冲突的池配置。
+
+    @param options (dict)
+    """
     defaults = {"frequency": "1d", "universe": SYMBOLS, "factor_pool": frozen()}
     defaults.update(options)
     with pytest.raises(ValueError):
@@ -152,6 +189,11 @@ def test_pool_service_rejects_ambiguous_configuration(options):
 
 
 def write_runtime(tmp_path):
+    """
+    @brief 写入因子池回放所需的应用配置。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    """
     source = tmp_path / "market" / "SHSE_2026" / "dists_day_bar.parquet"
     source.parent.mkdir(parents=True)
     rows = []
@@ -183,6 +225,12 @@ def write_runtime(tmp_path):
 
 
 def test_real_ga_pool_exports_replays_and_reaches_a_subscribed_strategy(tmp_path, monkeypatch):
+    """
+    @brief 验证搜索得到的因子池可导出并在回放中送达订阅策略。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     config_path, config, _ = write_runtime(tmp_path)
     output = run_synergy(config_path, pool_config=PoolConfig(capacity=2), output_root=tmp_path / "search")
     pool_path = output / "pool.json"
@@ -196,6 +244,13 @@ def test_real_ga_pool_exports_replays_and_reaches_a_subscribed_strategy(tmp_path
 
     class Probe(StrategyTemplate):
         def on_factor(self, context, sample, factor_result=None):
+            """
+            @brief 记录测试策略收到的因子事件。
+
+            @param context (StrategyContext)
+            @param sample (AlphaSample)
+            @param factor_result (FactorBatchResult | None)
+            """
             received.append(sample)
             assert "pool_signal" in {value.factor_name for value in factor_result.values}
             return []
@@ -203,6 +258,9 @@ def test_real_ga_pool_exports_replays_and_reaches_a_subscribed_strategy(tmp_path
     original_register = ParquetReplay.register_strategy_module
 
     def register(self):
+        """
+        @brief 将测试策略注册到回放引擎。
+        """
         original_register(self)
         self.module_engine.get_context("strategy").set_config("strategies", [
             {"name": "probe", "class": Probe, "factors": ["pool_signal"]},
@@ -211,6 +269,12 @@ def test_real_ga_pool_exports_replays_and_reaches_a_subscribed_strategy(tmp_path
     monkeypatch.setattr(ParquetReplay, "register_strategy_module", register)
 
     def no_refit(*args, **kwargs):
+        """
+        @brief 在回放意外重新拟合因子池时让测试失败。
+
+        @param args (Any) 可变位置参数。
+        @param kwargs (Any) 可变关键字参数。
+        """
         raise AssertionError("frozen factor replay must never fit weights")
 
     monkeypatch.setattr(np.linalg, "solve", no_refit)
@@ -220,6 +284,12 @@ def test_real_ga_pool_exports_replays_and_reaches_a_subscribed_strategy(tmp_path
     assert runtime.options.factor_pool.output_root == tmp_path / "replays"
 
     def no_reparse(*args, **kwargs):
+        """
+        @brief 在回放意外重新解析公式时让测试失败。
+
+        @param args (Any) 可变位置参数。
+        @param kwargs (Any) 可变关键字参数。
+        """
         pytest.fail("pool configuration should already be parsed before replay")
 
     monkeypatch.setattr("vnpy.config.config_runtime_config.parse_factor_pool_config", no_reparse)
@@ -266,6 +336,11 @@ def test_real_ga_pool_exports_replays_and_reaches_a_subscribed_strategy(tmp_path
 
 
 def test_missing_last_snapshot_is_reported_and_other_workflows_remain_disabled(tmp_path):
+    """
+    @brief 验证缺少最后一个截面时记录原因，且其他工作流保持禁用。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    """
     config_path, config, source = write_runtime(tmp_path)
     pool_path = tmp_path / "pool.json"
     pool_path.write_text(json.dumps(payload()), encoding="utf-8")
@@ -293,5 +368,11 @@ def test_missing_last_snapshot_is_reported_and_other_workflows_remain_disabled(t
     {"enabled": True, "path": "pool.json", "unexpected": 1},
 ])
 def test_invalid_pool_options_are_rejected(options, tmp_path):
+    """
+    @brief 验证无效的因子池选项会被拒绝。
+
+    @param options (dict)
+    @param tmp_path (Path) pytest 提供的临时目录。
+    """
     with pytest.raises(ValueError):
         parse_factor_pool_config(options, tmp_path)

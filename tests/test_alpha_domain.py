@@ -17,6 +17,9 @@ from vnpy.alpha.alpha_engine import AlphaEngine
 
 
 def market_rows() -> pl.DataFrame:
+    """
+    @brief 构造用于检查行情数据键的样本行。
+    """
     first = datetime(2026, 1, 1)
     return pl.DataFrame(
         {
@@ -33,6 +36,9 @@ def market_rows() -> pl.DataFrame:
 
 
 def test_four_contracts_connect_market_calculation_and_split() -> None:
+    """
+    @brief 验证行情、公式、因子与日期切分的数据约束可以衔接。
+    """
     market = MarketFrame(market_rows())
     alpha = Alpha("return_1", "close / Ref(close, 1) - 1")
     factors = AlphaEngine([alpha]).calculate_factors(market)
@@ -56,6 +62,9 @@ def test_four_contracts_connect_market_calculation_and_split() -> None:
 
 
 def test_market_contract_rejects_bad_keys_and_price_type() -> None:
+    """
+    @brief 验证行情表拒绝无效主键和不支持的价格类型。
+    """
     source = market_rows()
     with pytest.raises(ValueError, match="duplicate"):
         MarketFrame(pl.concat((source, source.head(1))))
@@ -73,6 +82,9 @@ def test_market_contract_rejects_bad_keys_and_price_type() -> None:
 
 
 def test_daily_import_keeps_date_keys() -> None:
+    """
+    @brief 验证导入日线时保留原来的日期键。
+    """
     market = MarketFrame(market_rows().with_columns(pl.col("datetime").cast(pl.Date)))
     factors = AlphaEngine([Alpha("price", "close")]).calculate_factors(market)
     assert market.frame.schema["datetime"] == pl.Date
@@ -81,6 +93,9 @@ def test_daily_import_keeps_date_keys() -> None:
 
 
 def test_factor_contract_requires_numeric_values_and_observed_market_keys() -> None:
+    """
+    @brief 验证因子值必须是数值，且主键必须存在于行情表中。
+    """
     market = MarketFrame(market_rows())
     factors = FactorFrame(
         pl.DataFrame(

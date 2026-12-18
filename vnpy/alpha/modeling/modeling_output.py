@@ -11,6 +11,12 @@ from .modeling_workflow import FittedTrainingResult
 
 
 def save_training(result: FittedTrainingResult, output: Path) -> Path:
+    """
+    @brief 将模型文件和样本日期边界写入运行目录。
+
+    @param result (FittedTrainingResult)
+    @param output (Path)
+    """
     path = output / "model.pkl"
     result.artifact.save(path)
     (output / "split.json").write_text(
@@ -20,6 +26,13 @@ def save_training(result: FittedTrainingResult, output: Path) -> Path:
 
 
 def export_batch(result: FittedTrainingResult, request: FrameTrainingRequest, output: Path) -> tuple[dict, pl.DataFrame]:
+    """
+    @brief 导出批量预测表，并附上各行对应的数据段。
+
+    @param result (FittedTrainingResult)
+    @param request (FrameTrainingRequest)
+    @param output (Path)
+    """
     model_path = save_training(result, output)
     predictions = result.artifact.predict_frame(request.factors, market=request.market)
     split = result.split.metadata

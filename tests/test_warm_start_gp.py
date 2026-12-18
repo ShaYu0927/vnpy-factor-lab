@@ -21,6 +21,11 @@ from vnpy.alpha.mining.mining_schema import tree_fingerprint
 
 
 def parse(formula):
+    """
+    @brief 将测试公式解析为表达式树。
+
+    @param formula (str)
+    """
     return Alpha("seed", formula).parse()
 
 
@@ -28,10 +33,19 @@ class TrainingScorer:
     """Deterministic scoring double; reject any accidental holdout request."""
 
     def __init__(self):
+        """
+        @brief 初始化替身评分器的候选得分及调用记录。
+        """
         self.calls = []
         self.offset = 0
 
     def score(self, tree, *, holdout=False):
+        """
+        @brief 为测试候选返回训练适应度。
+
+        @param tree (Node)
+        @param holdout (bool)
+        """
         assert not holdout
         self.calls.append(tree_fingerprint(tree))
         value = int(tree_fingerprint(tree)[:8], 16) / 2**32 + self.offset
@@ -39,6 +53,11 @@ class TrainingScorer:
 
 
 def options(**kwargs):
+    """
+    @brief 构造用于热启动遗传搜索的测试配置。
+
+    @param kwargs (Any) 可变关键字参数。
+    """
     return EvolutionConfig(**{
         "strategy": "warm_start", "population_size": 4, "elite_size": 1,
         "generations": 3, "attempts_per_generation": 100, "min_days": 2, "tournament_size": 2,
@@ -47,6 +66,9 @@ def options(**kwargs):
 
 
 def test_signature_preserves_order_and_roles_instead_of_depth_or_size():
+    """
+    @brief 验证结构签名区分节点顺序及角色。
+    """
     trees = [parse(formula) for formula in (
         "Mean(volume, 1)", "Std(volume, 3)", "Mean(high, 5)",
     )]
@@ -69,11 +91,20 @@ def test_signature_preserves_order_and_roles_instead_of_depth_or_size():
     (ConstantNode(0), {ConstantNode(1)}),
 ])
 def test_leaf_point_mutation_changes_only_its_configured_value(tree, alternatives):
+    """
+    @brief 验证叶节点点变异只改动被选中的值。
+
+    @param tree (Node)
+    @param alternatives (set[Node])
+    """
     space = SearchSpace(fields=("close", "volume"), windows=(1, 3), constants=(0, 1))
     assert PointMutator(space, Random(5)).mutate(tree) in alternatives
 
 
 def test_point_mutation_always_preserves_parent_template_and_compiles():
+    """
+    @brief 验证点变异保持亲本模板且产生可编译公式。
+    """
     space = SearchSpace(fields=("close", "open", "volume"), windows=(1, 3),
                         operators=("add", "sub", "div", "pow", "Mean", "Std"))
     tree = parse("close / Mean(volume, 3) - 1")
@@ -94,6 +125,9 @@ def test_point_mutation_always_preserves_parent_template_and_compiles():
 
 
 def test_restricted_crossover_uses_same_path_and_never_changes_parents():
+    """
+    @brief 验证受限交叉使用同路径节点且不会改动亲本。
+    """
     left = parse("Mean(close, 1) + volume")
     right = parse("Std(open, 3) * close")
     old = (tree_fingerprint(left), tree_fingerprint(right))
@@ -114,6 +148,9 @@ def test_restricted_crossover_uses_same_path_and_never_changes_parents():
 
 
 def test_restricted_crossover_skips_edits_that_only_copy_the_other_parent():
+    """
+    @brief 验证受限交叉跳过仅复制另一个亲本的编辑。
+    """
     left = parse("Mean(close, 1) + volume")
     right = parse("Mean(open, 3) + volume")
     legal_children = {parse("Mean(open, 1) + volume"), parse("Mean(close, 3) + volume")}
@@ -123,7 +160,18 @@ def test_restricted_crossover_skips_edits_that_only_copy_the_other_parent():
 
 
 def test_each_seed_runs_independently_and_first_expansion_only_uses_points(monkeypatch):
+    """
+    @brief 验证各个种子独立运行，首次扩展仅执行点变异。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     def forbidden(*args, **kwargs):
+        """
+        @brief 在固定结构搜索调用被禁止的操作时让测试失败。
+
+        @param args (Any) 可变位置参数。
+        @param kwargs (Any) 可变关键字参数。
+        """
         pytest.fail("warm-start must never grow arbitrary trees or subtrees")
 
     monkeypatch.setattr(ExpressionGenerator, "grow_tree", forbidden)
@@ -162,6 +210,9 @@ def test_each_seed_runs_independently_and_first_expansion_only_uses_points(monke
 
 
 def test_small_space_stops_with_best_available_population():
+    """
+    @brief 验证搜索空间小时有限退出并保留当时最优的种群。
+    """
     engine = WarmStartEvolutionEngine(
         SearchSpace(fields=("close", "volume")),
         options(population_size=4, generations=5, attempts_per_generation=7),
@@ -178,6 +229,9 @@ def test_small_space_stops_with_best_available_population():
 
 
 def test_first_generation_still_respects_attempt_budget():
+    """
+    @brief 验证第一代搜索也遵守尝试预算。
+    """
     engine = WarmStartEvolutionEngine(
         SearchSpace(fields=("close", "open", "volume")),
         options(attempts_per_generation=1), TrainingScorer(),
@@ -193,6 +247,13 @@ def test_first_generation_still_respects_attempt_budget():
     (0, "reproduction"), (1, "crossover"),
 ])
 def test_later_generations_follow_operation_probabilities(crossover_probability, operation, monkeypatch):
+    """
+    @brief 验证后续代按配置的概率选择遗传操作。
+
+    @param crossover_probability (float)
+    @param operation (str)
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     engine = WarmStartEvolutionEngine(
         SearchSpace(fields=("close", "open", "volume", "high"), windows=(1, 3)),
         options(generations=2, point_mutation_probability=0,
@@ -202,6 +263,12 @@ def test_later_generations_follow_operation_probabilities(crossover_probability,
     cross = RestrictedCrossover.cross
 
     def cross_distinct_parents(self, left, right):
+        """
+        @brief 记录交叉操作收到的不同亲本。
+
+        @param left (Node)
+        @param right (Node)
+        """
         assert left != right
         return cross(self, left, right)
 
@@ -214,6 +281,11 @@ def test_later_generations_follow_operation_probabilities(crossover_probability,
 
 
 def test_historical_individual_can_reenter_with_cache_and_cache_resets_between_runs(monkeypatch):
+    """
+    @brief 验证历史个体可通过缓存重新进入种群，且运行间会重置缓存。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     scorer = TrainingScorer()
     engine = WarmStartEvolutionEngine(
         SearchSpace(fields=("close", "open", "volume")), options(population_size=2),
@@ -223,12 +295,20 @@ def test_historical_individual_can_reenter_with_cache_and_cache_resets_between_r
     original_score = scorer.score
 
     def score(tree):
+        """
+        @brief 记录候选并返回此测试中控制的适应度。
+
+        @param tree (Node)
+        """
         result = original_score(tree)
         return replace(result, score={"close": 3, "open": 2, "volume": 1}[tree.name] + scorer.offset)
 
     monkeypatch.setattr(scorer, "score", score)
 
     def run_script():
+        """
+        @brief 运行一次受控的热启动进化过程。
+        """
         children = iter(("open", "volume", "open"))
         monkeypatch.setattr(engine, "_propose", lambda *args: (
             FieldNode(next(children)), "point_mutation", (tree_fingerprint(FieldNode("close")),),
@@ -252,6 +332,11 @@ def test_historical_individual_can_reenter_with_cache_and_cache_resets_between_r
     {"outcome": "insufficient_samples"}, {"error": "invalid samples"},
 ])
 def test_invalid_seed_fitness_is_reported_without_random_fallback(replacement):
+    """
+    @brief 验证无效的种子评分会被报告且不会随机替代种子。
+
+    @param replacement (dict)
+    """
     scorer = TrainingScorer()
     scorer.score = lambda tree: replace(Fitness(0.5, 0.1, 10, 1), **replacement)
     engine = WarmStartEvolutionEngine(SearchSpace(), options(), scorer,
@@ -265,10 +350,20 @@ def test_invalid_seed_fitness_is_reported_without_random_fallback(replacement):
 
 
 def test_invalid_first_generation_offspring_is_tried_once_and_cannot_replace_valid_elite(monkeypatch):
+    """
+    @brief 验证首代无效后代仅尝试一次且不会替代有效精英。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     scorer = TrainingScorer()
     original = scorer.score
 
     def score(tree):
+        """
+        @brief 在遍历候选时记录评分调用。
+
+        @param tree (Node)
+        """
         fitness = original(tree)
         return replace(fitness, score=float("nan")) if tree.name == "volume" else fitness
 
@@ -285,6 +380,9 @@ def test_invalid_first_generation_offspring_is_tried_once_and_cannot_replace_val
 
 
 def test_empty_invalid_and_out_of_budget_seeds_have_explicit_reasons():
+    """
+    @brief 验证空、无效及超预算种子都有明确的拒绝原因。
+    """
     engine = WarmStartEvolutionEngine(SearchSpace(), options(), TrainingScorer())
     with pytest.raises(ValueError, match="at least one"):
         engine.run()
@@ -303,7 +401,17 @@ def test_empty_invalid_and_out_of_budget_seeds_have_explicit_reasons():
 
 
 def test_unexpected_scorer_error_propagates(monkeypatch):
+    """
+    @brief 验证意外的评分异常向调用方传播。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     def fail(tree):
+        """
+        @brief 模拟测试中的搜索失败。
+
+        @param tree (Node)
+        """
         raise RuntimeError("scorer bug")
 
     scorer = TrainingScorer()
@@ -321,5 +429,10 @@ def test_unexpected_scorer_error_propagates(monkeypatch):
     {"point_mutation_probability": 0.7, "crossover_probability": 0.4},
 ])
 def test_invalid_operation_probabilities_fail(kwargs):
+    """
+    @brief 验证遗传操作概率无效时会明确报错。
+
+    @param kwargs (dict) 可变关键字参数。
+    """
     with pytest.raises(ValueError):
         options(**kwargs)

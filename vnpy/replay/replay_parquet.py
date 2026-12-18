@@ -26,11 +26,27 @@ class ParquetReplay:
     """Own the factor/strategy replay lifecycle on an explicit module engine."""
 
     def __init__(self, module_engine: ModuleEngine) -> None:
+        """
+        @brief 创建本地行情回放器并保存使用的模块引擎。
+
+        @param module_engine (ModuleEngine)
+        """
         self.module_engine = module_engine
 
     def setup_modules(self, frequency: str = DEFAULT_FREQUENCY, alphas=None, universe=None, optional_alphas=(),
                       publish_from: datetime | None = None, factor_pool: FrozenAlphaPool | None = None,
                       pool_factor_name: str = "synergy_score") -> None:
+        """
+        @brief 注册并启动回放所需的事件模块。
+
+        @param frequency (str)
+        @param alphas (Sequence[Mapping[str, Any]] | None)
+        @param universe (Sequence[str] | None)
+        @param optional_alphas (Sequence[str])
+        @param publish_from (datetime | None)
+        @param factor_pool (FrozenAlphaPool | None)
+        @param pool_factor_name (str)
+        """
         # A second run in the same interpreter must not retain the previous formulas/cache.
         for name in ("factor", "strategy"):
             if self.module_engine.is_module_started(name):
@@ -59,7 +75,15 @@ class ParquetReplay:
                                publish_from: datetime | None = None, factor_pool: FrozenAlphaPool | None = None,
                                pool_factor_name: str = "synergy_score") -> None:
         """
-        注册实时因子模块。
+        @brief 注册实时因子模块。
+
+        @param frequency (str)
+        @param alphas (Sequence[Mapping[str, Any]] | None)
+        @param universe (Sequence[str] | None)
+        @param optional_alphas (Sequence[str])
+        @param publish_from (datetime | None)
+        @param factor_pool (FrozenAlphaPool | None)
+        @param pool_factor_name (str)
         """
         if self.module_engine.module_exists("factor"):
             return
@@ -86,7 +110,7 @@ class ParquetReplay:
 
     def register_strategy_module(self) -> None:
         """
-        注册策略模块。
+        @brief 注册策略模块。
         """
         if self.module_engine.module_exists("strategy"):
             return
@@ -99,6 +123,12 @@ class ParquetReplay:
             raise RuntimeError("could not register replay module: strategy")
 
     def post_bar(self, bar: BarData, source: str) -> bool:
+        """
+        @brief 将一条历史行情包装为事件并投递。
+
+        @param bar (BarData)
+        @param source (str)
+        """
         bar.source = source
         return self.module_engine.post_event(
             target="factor",
@@ -111,6 +141,11 @@ class ParquetReplay:
         )
 
     def wait_module_idle(self, name: str) -> None:
+        """
+        @brief 等待目标模块处理完待执行的回放事件。
+
+        @param name (str)
+        """
         node = self.module_engine.get_module(name)
         if node is None:
             return
@@ -121,9 +156,16 @@ class ParquetReplay:
     def run(self, config: ParquetConfig, alphas=None, optional_alphas=(), *, publish_from: datetime | None = None,
             factor_pool: FrozenAlphaPool | None = None, pool_factor_name: str = "synergy_score") -> dict:
         """
-        将本地 Parquet 历史行情按时间顺序送入因子、策略事件处理流程。
+        @brief 将本地 Parquet 历史行情按时间顺序送入因子、策略事件处理流程。
         同一时间点的 K 线分批进入因子模块，因子与策略处理完成后推进时间。
         publish_from 之前只预热因子历史，不向策略发布因子样本。
+
+        @param config (ParquetConfig)
+        @param alphas (Sequence[Mapping[str, Any]] | None)
+        @param optional_alphas (Sequence[str])
+        @param publish_from (datetime | None)
+        @param factor_pool (FrozenAlphaPool | None)
+        @param pool_factor_name (str)
         """
         started = time.perf_counter()
         # 创建本地读取器，启动因子和策略模块，并解析股票代码筛选条件。
@@ -238,6 +280,11 @@ class ParquetReplay:
 
 
 def parse_symbols(symbols: str | None) -> list[str]:
+    """
+    @brief 将股票池配置解析为股票代码列表。
+
+    @param symbols (str | None)
+    """
     if not symbols:
         return []
     return [item.strip() for item in symbols.split(",") if item.strip()]

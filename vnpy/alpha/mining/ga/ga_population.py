@@ -31,6 +31,9 @@ class Individual:
     seed_name: str | None = None  # 固定 Alpha 作为初始种子时的配置名称
 
     def record(self) -> dict:
+        """
+        @brief 将候选个体和适应度整理为可归档的记录。
+        """
         record = {
             **self.candidate.as_dict(), "status": "evaluated", "origin": self.origin,
             "parents": list(self.parents), **asdict(self.fitness),
@@ -48,6 +51,9 @@ class Population:
     members: tuple[Individual, ...]
 
     def __post_init__(self) -> None:
+        """
+        @brief 检查本代种群中的个体是否满足约束。
+        """
         if self.generation < 0:
             raise ValueError("generation must be nonnegative")
         keys = [item.candidate.fingerprint for item in self.members]
@@ -55,11 +61,22 @@ class Population:
             raise ValueError("population contains duplicate expression trees")
 
     def ranked(self) -> tuple[Individual, ...]:
+        """
+        @brief 按适应度返回排序后的种群。
+        """
         return tuple(sorted(self.members, key=lambda item: item.fitness.score, reverse=True))
 
     def elites(self, count: int) -> tuple[Individual, ...]:
+        """
+        @brief 选取排名最靠前的指定数量个体。
+
+        @param count (int)
+        """
         return self.ranked()[:count]
 
     def median_score(self) -> float:
+        """
+        @brief 计算当前种群适应度的中位数。
+        """
         scores = sorted(item.fitness.score for item in self.members)
         return scores[len(scores) // 2] if scores else 0.0

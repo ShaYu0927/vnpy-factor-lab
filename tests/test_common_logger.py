@@ -15,6 +15,9 @@ from vnpy.common.common_logger import (
 
 
 def test_console_format_aligns_multiline_and_retains_exception_details():
+    """
+    @brief 验证多行日志对齐并保留异常详情。
+    """
     record = logging.LogRecord('quant.market', logging.WARNING, __file__, 1,
                                'first %s\nsecond', ('line',), None)
     text = ConsoleFormatter().format(record)
@@ -32,6 +35,12 @@ def test_console_format_aligns_multiline_and_retains_exception_details():
 
 
 def test_shutdown_drains_queue_closes_files_and_restart_does_not_duplicate(tmp_path, monkeypatch):
+    """
+    @brief 验证关闭日志时清空待写队列，且重启后日志不会重复。
+
+    @param tmp_path (Path) pytest 提供的临时目录。
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     shutdown_global_logger()
     terminal = StringIO()
     monkeypatch.setattr(sys, 'stdout', terminal)
@@ -56,6 +65,9 @@ def test_shutdown_drains_queue_closes_files_and_restart_does_not_duplicate(tmp_p
 
 
 def test_full_table_ignores_polars_display_limits_and_escapes_control_characters():
+    """
+    @brief 验证表格完整输出，并转义控制字符。
+    """
     frame = pl.DataFrame({
         '日期': [datetime(2026, 1, 1)] * 205,
         '股票': ['沪市'] * 205,
@@ -76,6 +88,11 @@ def test_full_table_ignores_polars_display_limits_and_escapes_control_characters
 
 
 def test_shutdown_tolerates_a_console_closed_by_the_host(monkeypatch):
+    """
+    @brief 验证宿主已关闭控制台时日志仍能正常清理。
+
+    @param monkeypatch (pytest.MonkeyPatch) 用于替换依赖并在测试结束后恢复的 pytest fixture。
+    """
     shutdown_global_logger()
     terminal = StringIO()
     monkeypatch.setattr(sys, 'stdout', terminal)
@@ -86,6 +103,9 @@ def test_shutdown_tolerates_a_console_closed_by_the_host(monkeypatch):
 
 
 def test_empty_preview_limits_and_log_table_route_to_selected_logger():
+    """
+    @brief 验证空表预览范围和表格日志写入所选的记录器。
+    """
     stream = StringIO()
     assert print_table(pl.DataFrame({'close': []}), stream=stream) == 0
     assert 'no rows' in stream.getvalue()
@@ -103,6 +123,11 @@ def test_empty_preview_limits_and_log_table_route_to_selected_logger():
     {'page_size': 0}, {'page_size': False}, {'page_size': '5'},
 ])
 def test_invalid_table_options_fail_before_writing(options):
+    """
+    @brief 验证无效表格选项在开始写入前报告错误。
+
+    @param options (dict)
+    """
     stream = StringIO()
     with pytest.raises(ValueError):
         print_table(pl.DataFrame({'close': [1]}), stream=stream, **options)
